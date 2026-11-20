@@ -10,3 +10,4 @@
 - 使用内嵌 SVG 绘制水平、垂直直连布局，分开标记 USB-UART 下行请求和上行状态，同一端点的连接使用不同端口位置。
 - 用本机 Chromium 无界面渲染进行几何检查。初查发现 AI 链路的两行文字边界过近，调宽行距后复查通过。7 个模块、7 条连线、34 个文字标签的检查覆盖端点、箭头方向、线条交叉及标签碰撞。
 - 打开成品复核了分区、箭头方向、文字和边距。交付 `docs/system-diagram.html` 和 `docs/system-diagram.png`，PNG 为 2880 × 1680 像素。
+- 框图提交为 `5935ac2`。三次 Git HTTPS 推送均返回 `RPC failed; curl 55 Send failure: Connection was reset`，GitHub Git 数据 API 的分支查询两次因 TLS 握手超时退出。远端文件未核实，Issue 暂保持开放。
