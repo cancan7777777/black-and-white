@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>智能黑白棋系统总体框图</title>
+  <style>
+    body { margin: 0; background: #eef2f2; }
+    main { margin: 0 auto; max-width: 1440px; }
+    svg { display: block; width: 100%; height: auto; }
+    @media print {
+      @page { size: A4 landscape; margin: 8mm; }
+      body { background: white; }
+      main { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <svg xmlns="http://www.w3.org/2000/svg" width="1440" height="840" viewBox="0 0 1440 840"
+       role="img" aria-labelledby="othello-system-title othello-system-desc">
+    <title id="othello-system-title">智能黑白棋系统总体框图</title>
+    <desc id="othello-system-desc">STM32 接收矩阵键盘输入、管理棋局并驱动 LED 点阵，经 USB-UART 与 LabVIEW 双向通信；LabVIEW 读写本地记录，并可通过 Python 桥接请求 Egaroucid 分析。</desc>
+    <defs>
+      <style>
+        text {
+          fill: #193641;
+          font-family: "Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC", sans-serif;
+        }
+        .title { font-size: 44px; font-weight: 700; }
+        .zone-title { font-size: 24px; font-weight: 700; }
+        .node-title { font-size: 28px; font-weight: 700; }
+        .node-title.small { font-size: 22px; }
+        .detail { fill: #37535e; font-size: 20px; }
+        .detail.small, .caption { font-size: 18px; }
+        .edge-label { fill: #2f4955; font-size: 18px; font-weight: 600; }
+        .interface-title { fill: #193641; font-size: 24px; font-weight: 700; }
+        .optional-label { fill: #5a5679; }
+        .center { text-anchor: middle; }
+        .node-frame { fill: #fff; stroke: #a3b5bc; stroke-width: 1.5; }
+        .node-frame.core { fill: #e9f4f1; stroke: #518278; stroke-width: 2; }
+        .node-frame.ai { fill: #fcfbff; stroke: #b3abc8; }
+        .route { fill: none; stroke: #2d5361; stroke-width: 2.5; marker-end: url(#othello-main-arrow); }
+        .route.both { marker-start: url(#othello-main-arrow); }
+        .route.optional { stroke: #696084; stroke-width: 2; stroke-dasharray: 6 5;
+                          marker-start: url(#othello-ai-arrow); marker-end: url(#othello-ai-arrow); }
+      </style>
+      <marker id="othello-main-arrow" viewBox="0 0 10 10" refX="10" refY="5"
+              markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 L 2 5 Z" fill="#2d5361"/>
+      </marker>
+      <marker id="othello-ai-arrow" viewBox="0 0 10 10" refX="10" refY="5"
+              markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 L 2 5 Z" fill="#696084"/>
+      </marker>
+    </defs>
+
+    <rect width="1440" height="840" fill="#ffffff"/>
+    <text x="48" y="76" class="title">智能黑白棋系统总体框图</text>
+    <line x1="48" y1="104" x2="1392" y2="104" stroke="#d4dfe2"/>
+
+    <rect x="48" y="132" width="536" height="644" rx="16" fill="#f2f6f5"/>
+    <rect x="856" y="132" width="536" height="644" rx="16" fill="#f2f5f8"/>
+    <text x="80" y="172" class="zone-title">实体棋盘 · 下位机</text>
+    <text x="888" y="172" class="zone-title">Windows PC · 上位机</text>
+    <text x="920" y="204" class="edge-label optional-label">可选 AI 扩展</text>
+
+    <g aria-label="模块间信号">
+      <line class="route" data-from="keypad" data-to="stm32" x1="160" y1="316" x2="160" y2="384"/>
+      <line class="route" data-from="stm32" data-to="led" x1="160" y1="552" x2="160" y2="628"/>
+      <line class="route" data-from="stm32" data-to="labview" x1="520" y1="464" x2="920" y2="464"/>
+      <line class="route" data-from="labview" data-to="stm32" x1="920" y1="520" x2="520" y2="520"/>
+      <line class="route optional" data-from="labview" data-to="bridge" x1="960" y1="384" x2="960" y2="316"/>
+      <line class="route optional" data-from="bridge" data-to="engine" x1="1064" y1="280" x2="1184" y2="280"/>
+      <line class="route both" data-from="labview" data-to="files" x1="960" y1="552" x2="960" y2="628"/>
+    </g>
+
+    <g aria-label="接口与数据流">
+      <text x="184" y="356" class="edge-label">GPIO 行列扫描</text>
+      <text x="184" y="596" class="edge-label">TIM1 PWM + DMA → DIN</text>
+      <text x="720" y="398" class="interface-title center">USB-UART 串口</text>
+      <text x="720" y="425" class="detail small center">USART1 ↔ PC COM 口</text>
+      <text x="720" y="452" class="edge-label center">棋盘、回合、得分与结果</text>
+      <text x="720" y="508" class="edge-label center">落子、控制与同步请求</text>
+      <text x="980" y="343" class="edge-label optional-label">本机 TCP · 127.0.0.1:5000</text>
+      <text x="980" y="371" class="detail small optional-label">局面请求 / 推荐与评价</text>
+      <text x="1124" y="267" class="edge-label optional-label center">进程 I/O</text>
+      <text x="984" y="596" class="edge-label">读取与保存</text>
+    </g>
+
+    <g data-node="keypad">
+      <rect class="node-frame" x="112" y="208" width="408" height="108" rx="12"/>
+      <text x="140" y="251" class="node-title">4×4 矩阵键盘</text>
+      <text x="140" y="286" class="detail">选择位置、确认落子、游戏控制</text>
+    </g>
+    <g data-node="stm32">
+      <rect class="node-frame core" x="112" y="384" width="408" height="168" rx="12"/>
+      <text x="140" y="427" class="node-title">STM32F103C8T6</text>
+      <text x="140" y="464" class="detail">维护实局棋盘、回合与终局状态</text>
+      <text x="140" y="492" class="detail">校验落子、翻转棋子</text>
+      <text x="140" y="520" class="detail">管理闯关、计时、编辑与计分</text>
+    </g>
+    <g data-node="led">
+      <rect class="node-frame" x="112" y="628" width="408" height="116" rx="12"/>
+      <text x="140" y="670" class="node-title">8×8 WS2812B 全彩点阵</text>
+      <text x="140" y="703" class="detail">显示实体棋盘与 WIN / OVER</text>
+      <text x="140" y="728" class="detail small">独立 5 V 供电，与 STM32 共地</text>
+    </g>
+    <g data-node="bridge">
+      <rect class="node-frame ai" x="920" y="216" width="144" height="100" rx="12"/>
+      <text x="992" y="255" class="node-title small center">Python</text>
+      <text x="992" y="289" class="detail small center">协议与进程桥接</text>
+    </g>
+    <g data-node="engine">
+      <rect class="node-frame ai" x="1184" y="216" width="144" height="100" rx="12"/>
+      <text x="1256" y="255" class="node-title small center">Egaroucid</text>
+      <text x="1256" y="289" class="detail small center">Console 引擎</text>
+    </g>
+    <g data-node="labview">
+      <rect class="node-frame core" x="920" y="384" width="408" height="168" rx="12"/>
+      <text x="948" y="427" class="node-title">LabVIEW 9</text>
+      <text x="948" y="464" class="detail">虚拟棋盘、游戏控制与串口设置</text>
+      <text x="948" y="492" class="detail">显示已确认的棋局、计时与得分</text>
+      <text x="948" y="520" class="detail">历史回放与分模式排行榜</text>
+    </g>
+    <g data-node="files">
+      <rect class="node-frame" x="920" y="628" width="408" height="116" rx="12"/>
+      <text x="948" y="670" class="node-title">本地棋局与排行文件</text>
+      <text x="948" y="703" class="detail">保存棋谱、时间与得分，支持回看和导出</text>
+    </g>
+
+    <line x1="48" y1="809" x2="76" y2="809" stroke="#696084" stroke-width="2" stroke-dasharray="6 5"/>
+    <text x="88" y="815" class="caption">虚线为可选 AI 链路。AI 推荐由 LabVIEW 提交，落子统一由 STM32 校验。</text>
+  </svg>
+</main>
+</body>
+</html>
