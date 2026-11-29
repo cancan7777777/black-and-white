@@ -27,3 +27,9 @@
 
 - 最终构建复跑，原生回归和上位机 525 项检查再次通过。将三个构建产物安装到常用工程的 `labview/Othello_Basic/bin`，逐件核对 SHA-256。原组件备份在本地 `build/labview/live-winrate-backup-20261127-104445`。
 - 核对主工程 `Main.vi` 与引擎路径配置的哈希，部署前后一致。任务分支提交 `ed5ef99` 已核对到达 GitHub，由 [PR #41](https://github.com/cancan7777777/black-and-white/pull/41) 承载实现和测试。
+
+### 2026-11-29 · 恢复 PR 审阅
+
+- 应用户要求排查 [PR #41](https://github.com/cancan7777777/black-and-white/pull/41)。公开仓库和 PR 页面从外部可访问。GitHub API 显示该 PR 原先处于草稿状态。用 `gh pr ready 41` 转为待审阅，复核状态为开放、可合并，保留仅包含本任务变更的比较范围。
+- PR 说明补充了对 [PR #40](https://github.com/cancan7777777/black-and-white/pull/40) 的依赖。当前目标为 AI 超时恢复分支。直接以 `main` 为基准会把前置分支的 62 个提交一并纳入审阅。
+- 本机终端对 `github.com` 网页和补丁下载域名的 HTTPS 请求超时，公开 PR 文件 API 返回 HTTP 200。可通过该接口查看文件差异。此次只更新 PR 元数据与日志。
