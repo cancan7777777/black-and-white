@@ -10,14 +10,14 @@ namespace Othello.Basic {
         readonly ComboBox games=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Dock=DockStyle.Fill };
         readonly TrackBar step=new TrackBar { Dock=DockStyle.Fill, TickStyle=TickStyle.None };
         readonly Label frame=new Label { AutoSize=true, Dock=DockStyle.Fill };
-        readonly Button previous=new Button { Text="上一步", Dock=DockStyle.Fill, Margin=new Padding(3,0,3,6) };
-        readonly Button next=new Button { Text="下一步", Dock=DockStyle.Fill, Margin=new Padding(3,0,3,6) };
-        readonly Button analyze=new Button { Text="分析对局", Dock=DockStyle.Fill, Margin=new Padding(3,0,3,6), Enabled=false };
+        readonly OthelloPanel.UiButton previous=new OthelloPanel.UiButton { Text="上一步", Dock=DockStyle.Fill, Margin=new Padding(3,0,3,6) };
+        readonly OthelloPanel.UiButton next=new OthelloPanel.UiButton { Text="下一步", Dock=DockStyle.Fill, Margin=new Padding(3,0,3,6) };
+        readonly OthelloPanel.UiButton analyze=new OthelloPanel.UiButton { Text="分析对局", Dock=DockStyle.Fill, Margin=new Padding(3,0,3,6), Enabled=false, ButtonTone=OthelloPanel.Tone.Primary };
         readonly List<GameRecord> records;
         readonly GameMode[] rankModes;
         readonly ComboBox mode=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Width=156 };
         readonly ListView standings=new ListView { Dock=DockStyle.Fill, View=View.Details, FullRowSelect=true };
-        readonly Button export=new Button { Text="导出 CSV", Size=new Size(110,40) };
+        readonly OthelloPanel.UiButton export=new OthelloPanel.UiButton { Text="导出 CSV", Size=new Size(110,40), ButtonTone=OthelloPanel.Tone.Primary };
         readonly ComboBox source=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Width=110 };
         readonly Label rankSummary=new Label { Dock=DockStyle.Fill, TextAlign=ContentAlignment.MiddleLeft, Padding=new Padding(8,0,0,0) };
 
@@ -31,7 +31,7 @@ namespace Othello.Basic {
                 .Where(value=>value!=GameMode.Ai||records.Exists(record=>record.Mode==GameMode.Ai)).ToArray();
             if(unreadable>0) Text+="（跳过 "+unreadable+" 个无法读取的记录）";
             var tabs=new TabControl { Dock=DockStyle.Fill };
-            var replay=new TabPage("棋局回放"); var ranking=new TabPage("排行榜");
+            var replay=new TabPage("棋局回放") { BackColor=OthelloPanel.Canvas }; var ranking=new TabPage("排行榜") { BackColor=OthelloPanel.Canvas };
             tabs.TabPages.Add(replay); tabs.TabPages.Add(ranking); Controls.Add(tabs);
 
             var layout=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=4, Padding=new Padding(9) };
@@ -44,7 +44,6 @@ namespace Othello.Basic {
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,100));
             toolbar.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             games.Margin=new Padding(0,9,9,0);
-            OthelloPanel.StyleButton(previous);OthelloPanel.StyleButton(next);OthelloPanel.StyleButton(analyze);
             toolbar.Controls.Add(games,0,0);toolbar.Controls.Add(previous,1,0);toolbar.Controls.Add(next,2,0);
             toolbar.Controls.Add(analyze,3,0);
             layout.Controls.Add(toolbar,0,0); layout.Controls.Add(board,0,1); layout.Controls.Add(step,0,2); layout.Controls.Add(frame,0,3);
@@ -68,9 +67,8 @@ namespace Othello.Basic {
             if(games.Items.Count==0) { frame.Text="还没有已保存的棋局"; games.Enabled=step.Enabled=previous.Enabled=next.Enabled=false; }
             else games.SelectedIndex=0;
 
-            var filters=new FlowLayoutPanel { Dock=DockStyle.Top, Height=56, Padding=new Padding(5) };
+            var filters=new FlowLayoutPanel { Dock=DockStyle.Top, Height=56, Padding=new Padding(5), BackColor=OthelloPanel.Canvas };
             mode.Margin=source.Margin=new Padding(3,10,5,0);
-            OthelloPanel.StyleButton(export);
             mode.Items.AddRange(rankModes.Select(GameArchive.ModeName).ToArray());
             source.Items.AddRange(new object[]{"实体棋盘","离线模拟"});
             filters.Controls.Add(mode); filters.Controls.Add(source); filters.Controls.Add(export);

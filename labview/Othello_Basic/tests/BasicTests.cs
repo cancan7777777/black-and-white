@@ -83,21 +83,26 @@ class BasicTests {
             connect.PerformClick();
             WaitForPanel(() => board.Board != null && move.Enabled, "panel connect displays a confirmed simulated board");
             Check(board.Board.Cells == InitialBoard(), "panel renders the initial game state");
+            Check(board.ShowHints && BoardView.CanPlace(board.Board.Cells, 19, 1) && !BoardView.CanPlace(board.Board.Cells, 0, 1),
+                "opening board displays legal move hints for black");
             var keyDown=typeof(BoardView).GetMethod("OnKeyDown",System.Reflection.BindingFlags.Instance|
                 System.Reflection.BindingFlags.NonPublic);
             keyDown.Invoke(board,new object[]{new KeyEventArgs(Keys.Left)});
-            Check(board.Column==2 && FindControl<NumericUpDown>(panel,n=>n.Maximum==8&&n.Value==3)!=null,
-                "left arrow selects the neighboring square");
+            Check(board.Column==2 && FindControl<NumericUpDown>(panel,n=>n.Maximum==8&&n.Value==3)!=null &&
+                FindControl<Label>(panel,l=>l.Text=="列 (C)")!=null,
+                "left arrow selects the neighboring square and updates the column letter");
             keyDown.Invoke(board,new object[]{new KeyEventArgs(Keys.Right)});
-            Check(board.Column==3 && members.Text=="演示成员","right arrow restores D3 and the header input stays intact");
+            Check(board.Column==3 && members.Text=="演示成员" && FindControl<Label>(panel,l=>l.Text=="列 (D)")!=null,
+                "right arrow restores D3 and the header input stays intact");
             keyDown.Invoke(board,new object[]{new KeyEventArgs(Keys.Enter)});
             WaitForPanel(() => board.Board.Revision == 2, "panel move displays a confirmed change");
-            Check(board.Board.Black == 4 && board.Board.White == 1, "panel refresh shows the flipped counts");
+            Check(board.Board.Black == 4 && board.Board.White == 1 && board.LastMove == 19,
+                "panel refresh shows the flipped counts and marks the last move");
             var pause = FindControl<Button>(panel, button => button.Text == "暂停");
             var resume = FindControl<Button>(panel, button => button.Text == "继续");
             pause.PerformClick();
-            WaitForPanel(() => board.Board.Match.Phase == GamePhase.Paused && !move.Enabled && resume.Enabled,
-                "embedded pause disables moves and offers resume");
+            WaitForPanel(() => board.Board.Match.Phase == GamePhase.Paused && !move.Enabled && resume.Enabled && !board.ShowHints,
+                "embedded pause disables moves, hides hints and offers resume");
             resume.PerformClick();
             WaitForPanel(() => board.Board.Match.Phase == GamePhase.Running && move.Enabled,"embedded resume restores moves");
             var modes=FindControl<ComboBox>(panel, control=>control.Items.Contains("闯关"));
@@ -107,16 +112,24 @@ class BasicTests {
             modes.SelectedIndex=1; apply.PerformClick();
             WaitForPanel(()=>board.Board.ComputerOpponent && board.Board.Match.Stage==1 && board.Board.Match.Score==1m && move.Enabled,
                 "challenge panel starts at stage one with the half-point coefficient");
-            move.PerformClick();
-            WaitForPanel(()=>board.Board.ComputerTurn && !move.Enabled,"panel waits for the computer after the black move");
-            WaitForPanel(()=>board.Board.Turn==1 && board.Board.Black==3 && board.Board.White==3 && move.Enabled,
-                "panel receives the automatic white move without another click");
+            Check(board.LastMove==-1,"starting a new mode clears the previous last-move marker");
+            var doubleClick=typeof(BoardView).GetMethod("OnMouseDoubleClick",System.Reflection.BindingFlags.Instance|
+                System.Reflection.BindingFlags.NonPublic);
+            float side=Math.Min(board.ClientSize.Width-62,board.ClientSize.Height-58);
+            float cell=side/8f;
+            int clickX=(int)((board.ClientSize.Width-side)/2+6+3.5f*cell);
+            int clickY=(int)((board.ClientSize.Height-side)/2+5+2.5f*cell);
+            doubleClick.Invoke(board,new object[]{new MouseEventArgs(MouseButtons.Left,2,clickX,clickY,0)});
+            WaitForPanel(()=>board.Board.ComputerTurn && !move.Enabled,"double-clicking a board square submits the move");
+            WaitForPanel(()=>board.Board.Turn==1 && board.Board.Black==3 && board.Board.White==3 && move.Enabled && board.LastMove>=0,
+                "panel receives the automatic white move and highlights where it landed");
             Check(undo.Enabled,"the firmware enables the undo button after a confirmed move");
             keyDown.Invoke(board,new object[]{new KeyEventArgs(Keys.Control|Keys.Z)});
-            WaitForPanel(()=>board.Board.Cells==InitialBoard() && board.Board.Turn==1 && !undo.Enabled,
-                "challenge undo restores the player turn and removes the computer reply");
+            WaitForPanel(()=>board.Board.Cells==InitialBoard() && board.Board.Turn==1 && !undo.Enabled && board.LastMove==-1,
+                "challenge undo restores the player turn, clears the last-move marker and removes the computer reply");
             finish.PerformClick();
-            Check(panel.Stopped && board.Board == null && !move.Enabled, "panel finish stops and clears the session");
+            Check(panel.Stopped && board.Board == null && !move.Enabled && !board.ShowHints,
+                "panel finish stops and clears the session");
         }
     }
 

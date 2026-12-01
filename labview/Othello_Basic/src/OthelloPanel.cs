@@ -4,6 +4,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.Ports;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -12,70 +13,194 @@ using System.Windows.Forms;
 
 namespace Othello.Basic {
     public sealed class BoardView : Control {
+        static readonly int[] Directions={-9,-8,-7,-1,1,7,8,9};
         public BoardState Board;
         public int Row=2, Column=3;
         public event Action<int,int> Selected;
+        public event Action<int,int> Activated;
+        bool showHints;
+        string placeholder;
+        int hoverRow=-1,hoverColumn=-1,lastMove=-1;
+        /// <summary>Marks the squares where the side to move may place a disc.</summary>
+        public bool ShowHints { get { return showHints; } set { if(showHints!=value) { showHints=value;Invalidate(); } } }
+        /// <summary>Board index (0..63) of the most recently placed disc, or -1 if none.</summary>
+        public int LastMove { get { return lastMove; } set { if(lastMove!=value) { lastMove=value;Invalidate(); } } }
+        /// <summary>Text drawn over an empty board, such as a connection prompt.</summary>
+        public string Placeholder { get { return placeholder; } set { if(placeholder!=value) { placeholder=value;Invalidate(); } } }
         public BoardView() {
             DoubleBuffered=true;
-            BackColor=Color.FromArgb(17,55,47);
+            SetStyle(ControlStyles.ResizeRedraw,true);
+            BackColor=Color.FromArgb(16,52,44);
             MinimumSize=new Size(320,320);
             SetStyle(ControlStyles.Selectable,true);
             TabStop=true;
             AccessibleName="黑白棋棋盘";
+            Cursor=Cursors.Hand;
         }
         RectangleF BoardBounds() {
-            float side=Math.Max(0,Math.Min(ClientSize.Width,ClientSize.Height)-58);
-            return new RectangleF((ClientSize.Width-side)/2,(ClientSize.Height-side)/2,side,side);
+            float side=Math.Max(0,Math.Min(ClientSize.Width-62,ClientSize.Height-58));
+            return new RectangleF((ClientSize.Width-side)/2+6,(ClientSize.Height-side)/2+5,side,side);
         }
-        protected override void OnPaint(PaintEventArgs e) {
-            base.OnPaint(e); e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-            RectangleF area=BoardBounds(); float cell=area.Width/8;
-            if(cell<=6) return;
-            using(Brush light=new SolidBrush(Color.FromArgb(46,117,95)))
-            using(Brush dark=new SolidBrush(Color.FromArgb(36,101,83)))
-            using(Pen grid=new Pen(Color.FromArgb(111,159,140)))
-            using(Brush label=new SolidBrush(Color.FromArgb(214,234,226)))
-            using(Brush black=new SolidBrush(Color.FromArgb(26,31,31)))
-            using(Brush white=new SolidBrush(Color.FromArgb(246,249,246)))
-            using(Pen blackRim=new Pen(Color.FromArgb(235,148,73),2))
-            using(Pen whiteRim=new Pen(Color.FromArgb(108,225,228),2))
-            using(Font font=new Font("Segoe UI",10,FontStyle.Bold))
-            using(StringFormat centered=new StringFormat { Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center }) {
-                for(int r=0;r<8;r++) {
-                    for(int c=0;c<8;c++)
-                        e.Graphics.FillRectangle((r+c)%2==0?light:dark,area.Left+c*cell,area.Top+r*cell,cell,cell);
-                }
-                for(int i=0;i<=8;i++) {
-                    e.Graphics.DrawLine(grid,area.Left+i*cell,area.Top,area.Left+i*cell,area.Bottom);
-                    e.Graphics.DrawLine(grid,area.Left,area.Top+i*cell,area.Right,area.Top+i*cell);
-                }
-                for(int i=0;i<8;i++) {
-                    e.Graphics.DrawString(((char)('A'+i)).ToString(),font,label,
-                        new PointF(area.Left+(i+.5f)*cell,area.Top-14),centered);
-                    e.Graphics.DrawString((i+1).ToString(),font,label,
-                        new PointF(area.Left-14,area.Top+(i+.5f)*cell),centered);
-                }
-                if(Board!=null) for(int i=0;i<64;i++) {
-                    char piece=Board.Cells[i];
-                    if(piece=='0') continue;
-                    float x=area.Left+(i%8+.13f)*cell,y=area.Top+(i/8+.13f)*cell,diameter=cell*.74f;
-                    e.Graphics.FillEllipse(piece=='1'?black:white,x,y,diameter,diameter);
-                    e.Graphics.DrawEllipse(piece=='1'?blackRim:whiteRim,x,y,diameter,diameter);
+        internal static bool CanPlace(string cells,int index,int turn) {
+            if(cells==null || cells.Length!=64 || cells[index]!='0' || (turn!=1 && turn!=2)) return false;
+            char own=turn==1?'1':'2',other=turn==1?'2':'1';
+            foreach(int step in Directions) {
+                int at=index,seen=0;
+                while(true) {
+                    int column=at%8;
+                    at+=step;
+                    if(at<0 || at>=64 || Math.Abs(at%8-column)>1) break;
+                    if(cells[at]==other) { seen++;continue; }
+                    if(cells[at]==own && seen>0) return true;
+                    break;
                 }
             }
-            if(Row>=0 && Row<8 && Column>=0 && Column<8)
-                using(Pen selected=new Pen(Color.FromArgb(245,192,74),3))
-                    e.Graphics.DrawRectangle(selected,area.Left+Column*cell+3,area.Top+Row*cell+3,cell-6,cell-6);
-            if(Focused) ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(ClientRectangle,-4,-4),
-                Color.White,BackColor);
+            return false;
+        }
+        internal static GraphicsPath Rounded(RectangleF bounds,float radius) {
+            var path=new GraphicsPath();
+            float d=Math.Min(radius*2,Math.Min(bounds.Width,bounds.Height));
+            if(d<=0) { path.AddRectangle(bounds);return path; }
+            path.AddArc(bounds.Left,bounds.Top,d,d,180,90);
+            path.AddArc(bounds.Right-d,bounds.Top,d,d,270,90);
+            path.AddArc(bounds.Right-d,bounds.Bottom-d,d,d,0,90);
+            path.AddArc(bounds.Left,bounds.Bottom-d,d,d,90,90);
+            path.CloseFigure();
+            return path;
+        }
+        static void DrawDisc(Graphics graphics,RectangleF disc,bool black) {
+            float lift=Math.Max(1.5f,disc.Width*.06f);
+            using(Brush shadow=new SolidBrush(Color.FromArgb(95,0,0,0)))
+                graphics.FillEllipse(shadow,disc.Left+lift*.6f,disc.Top+lift,disc.Width,disc.Height);
+            using(var path=new GraphicsPath()) {
+                path.AddEllipse(disc);
+                using(var shade=new PathGradientBrush(path)) {
+                    shade.CenterPoint=new PointF(disc.Left+disc.Width*.35f,disc.Top+disc.Height*.30f);
+                    shade.CenterColor=black?Color.FromArgb(96,104,102):Color.White;
+                    shade.SurroundColors=new[]{ black?Color.FromArgb(14,16,16):Color.FromArgb(196,205,200) };
+                    graphics.FillEllipse(shade,disc);
+                }
+            }
+            using(Pen rim=new Pen(black?Color.FromArgb(170,0,0,0):Color.FromArgb(150,118,130,124),1))
+                graphics.DrawEllipse(rim,disc);
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            base.OnPaint(e);
+            Graphics g=e.Graphics;
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            RectangleF area=BoardBounds(); float cell=area.Width/8;
+            if(cell<=6) return;
+            RectangleF frame=RectangleF.Inflate(area,8,8);
+            using(GraphicsPath framePath=Rounded(frame,9))
+            using(Brush frameBrush=new SolidBrush(Color.FromArgb(9,34,28)))
+            using(Pen frameEdge=new Pen(Color.FromArgb(62,118,98),1.2f))
+            using(Brush lightFelt=new SolidBrush(Color.FromArgb(37,125,94)))
+            using(Brush darkFelt=new SolidBrush(Color.FromArgb(31,113,85)))
+            using(Pen grid=new Pen(Color.FromArgb(18,74,57),1.25f))
+            using(Brush star=new SolidBrush(Color.FromArgb(15,64,49)))
+            using(Brush label=new SolidBrush(Color.FromArgb(184,218,203)))
+            using(Brush activeLabel=new SolidBrush(Color.FromArgb(250,208,92)))
+            using(Font font=new Font("Segoe UI",10,FontStyle.Bold))
+            using(StringFormat centered=new StringFormat { Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center }) {
+                g.FillPath(frameBrush,framePath);
+                g.DrawPath(frameEdge,framePath);
+                for(int r=0;r<8;r++)
+                    for(int c=0;c<8;c++)
+                        g.FillRectangle((r+c)%2==0?lightFelt:darkFelt,area.Left+c*cell,area.Top+r*cell,cell,cell);
+                if(hoverRow>=0 && Board!=null) {
+                    bool legalHover=showHints && CanPlace(Board.Cells,hoverRow*8+hoverColumn,Board.Turn);
+                    using(Brush hover=new SolidBrush(legalHover?Color.FromArgb(48,255,244,196):Color.FromArgb(30,255,255,255)))
+                        g.FillRectangle(hover,area.Left+hoverColumn*cell,area.Top+hoverRow*cell,cell,cell);
+                }
+                for(int i=0;i<=8;i++) {
+                    g.DrawLine(grid,area.Left+i*cell,area.Top,area.Left+i*cell,area.Bottom);
+                    g.DrawLine(grid,area.Left,area.Top+i*cell,area.Right,area.Top+i*cell);
+                }
+                float dot=Math.Max(4.5f,cell*.10f);
+                foreach(int r in new[]{2,6}) foreach(int c in new[]{2,6})
+                    g.FillEllipse(star,area.Left+c*cell-dot/2,area.Top+r*cell-dot/2,dot,dot);
+                bool markCoord=Board!=null;
+                for(int i=0;i<8;i++) {
+                    g.DrawString(((char)('A'+i)).ToString(),font,markCoord&&i==Column?activeLabel:label,
+                        new PointF(area.Left+(i+.5f)*cell,area.Top-19),centered);
+                    g.DrawString((i+1).ToString(),font,markCoord&&i==Row?activeLabel:label,
+                        new PointF(area.Left-19,area.Top+(i+.5f)*cell),centered);
+                }
+                if(Board!=null) {
+                    for(int i=0;i<64;i++) {
+                        char piece=Board.Cells[i];
+                        if(piece=='0') continue;
+                        float inset=cell*.115f;
+                        DrawDisc(g,new RectangleF(area.Left+(i%8)*cell+inset,area.Top+(i/8)*cell+inset,cell-inset*2,cell-inset*2),piece=='1');
+                    }
+                    if(lastMove>=0 && lastMove<64 && Board.Cells[lastMove]!='0') {
+                        float pip=Math.Max(5.5f,cell*.17f);
+                        RectangleF pipRect=new RectangleF(area.Left+(lastMove%8+.5f)*cell-pip/2,area.Top+(lastMove/8+.5f)*cell-pip/2,pip,pip);
+                        using(Brush pipFill=new SolidBrush(Color.FromArgb(245,180,52)))
+                        using(Pen pipRim=new Pen(Board.Cells[lastMove]=='1'?Color.FromArgb(220,255,244,210):Color.FromArgb(160,90,56,12),1.2f)) {
+                            g.FillEllipse(pipFill,pipRect);g.DrawEllipse(pipRim,pipRect);
+                        }
+                    }
+                    if(showHints) {
+                        bool black=Board.Turn==1;
+                        using(Brush hint=new SolidBrush(black?Color.FromArgb(120,10,16,14):Color.FromArgb(170,255,255,255)))
+                        using(Pen hintRim=new Pen(black?Color.FromArgb(175,222,244,234):Color.FromArgb(115,12,42,32),1.3f))
+                            for(int i=0;i<64;i++) {
+                                if(!CanPlace(Board.Cells,i,Board.Turn)) continue;
+                                float size=cell*.28f;
+                                RectangleF mark=new RectangleF(area.Left+(i%8+.5f)*cell-size/2,area.Top+(i/8+.5f)*cell-size/2,size,size);
+                                g.FillEllipse(hint,mark);g.DrawEllipse(hintRim,mark);
+                            }
+                    }
+                } else if(!string.IsNullOrEmpty(placeholder)) {
+                    using(Font prompt=new Font("Microsoft YaHei UI",11.5f,FontStyle.Bold))
+                    using(Brush veil=new SolidBrush(Color.FromArgb(182,8,30,24)))
+                    using(Pen veilEdge=new Pen(Color.FromArgb(115,126,184,160),1.2f))
+                    using(Brush text=new SolidBrush(Color.White)) {
+                        SizeF measured=g.MeasureString(placeholder,prompt);
+                        RectangleF box=new RectangleF(area.Left+(area.Width-measured.Width)/2-20,area.Top+(area.Height-measured.Height)/2-13,
+                            measured.Width+40,measured.Height+26);
+                        using(GraphicsPath boxPath=Rounded(box,10)) { g.FillPath(veil,boxPath);g.DrawPath(veilEdge,boxPath); }
+                        g.DrawString(placeholder,prompt,text,box,centered);
+                    }
+                }
+            }
+            if(Row>=0 && Row<8 && Column>=0 && Column<8 && Board!=null)
+                using(Pen selected=new Pen(Color.FromArgb(250,198,72),2.6f))
+                using(GraphicsPath mark=Rounded(new RectangleF(area.Left+Column*cell+2.5f,area.Top+Row*cell+2.5f,cell-5,cell-5),5))
+                    g.DrawPath(selected,mark);
+            if(Focused) ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-4,-4),Color.White,BackColor);
+        }
+        bool HitTest(Point location,out int row,out int col) {
+            RectangleF area=BoardBounds();
+            row=col=-1;
+            if(!area.Contains(location) || area.Width<=0) return false;
+            row=(int)((location.Y-area.Top)/(area.Height/8));col=(int)((location.X-area.Left)/(area.Width/8));
+            return row>=0 && row<=7 && col>=0 && col<=7;
         }
         protected override void OnMouseDown(MouseEventArgs e) {
-            base.OnMouseDown(e); RectangleF area=BoardBounds();
-            if(!area.Contains(e.Location)) return;
-            int row=(int)((e.Y-area.Top)/(area.Height/8)),col=(int)((e.X-area.Left)/(area.Width/8));
-            if(row<0||row>7||col<0||col>7) return;
+            base.OnMouseDown(e);
+            int row,col;
+            if(!HitTest(e.Location,out row,out col)) return;
             Focus();
             SelectSquare(row,col);
+        }
+        protected override void OnMouseDoubleClick(MouseEventArgs e) {
+            base.OnMouseDoubleClick(e);
+            int row,col;
+            if(e.Button==MouseButtons.Left && HitTest(e.Location,out row,out col) && Activated!=null) Activated(row,col);
+        }
+        protected override void OnMouseMove(MouseEventArgs e) {
+            base.OnMouseMove(e);
+            int row,col;
+            if(!HitTest(e.Location,out row,out col)) row=col=-1;
+            if(row==hoverRow && col==hoverColumn) return;
+            hoverRow=row;hoverColumn=col;Invalidate();
+        }
+        protected override void OnMouseLeave(EventArgs e) {
+            base.OnMouseLeave(e);
+            if(hoverRow<0) return;
+            hoverRow=hoverColumn=-1;Invalidate();
         }
         protected override bool IsInputKey(Keys keyData) {
             switch(keyData) {
@@ -120,30 +245,261 @@ namespace Othello.Basic {
             }
         }
         const int EgaroucidModeIndex=3;
+        [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr handle,int message,IntPtr wParam,string lParam);
+        internal enum Tone { Normal,Primary,Warm,WarmOutline,Danger }
+        /// <summary>Rounded button whose disabled state stays visually quiet instead of WinForms' dark disabled flat text.</summary>
+        internal sealed class UiButton : Button {
+            Tone tone;
+            bool hovered,pressed;
+            public UiButton() {
+                SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
+                    ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+                FlatStyle=FlatStyle.Flat;
+                UseVisualStyleBackColor=false;
+                Cursor=Cursors.Hand;
+            }
+            public Tone ButtonTone { get { return tone; } set { if(tone!=value) { tone=value;Invalidate(); } } }
+            protected override void OnEnabledChanged(EventArgs e) {
+                base.OnEnabledChanged(e);
+                Cursor=Enabled?Cursors.Hand:Cursors.Default;
+                if(!Enabled) { hovered=false;pressed=false; }
+                Invalidate();
+            }
+            protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hovered=true;Invalidate(); }
+            protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hovered=false;pressed=false;Invalidate(); }
+            protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if(e.Button==MouseButtons.Left) { pressed=true;Invalidate(); } }
+            protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); pressed=false;Invalidate(); }
+            protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+            protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+            protected override void OnPaint(PaintEventArgs e) {
+                var g=e.Graphics;
+                g.Clear(Parent!=null?Parent.BackColor:Color.White);
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                Color fill,border,ink;
+                bool bold=false;
+                if(!Enabled) {
+                    fill=DisabledFill;border=DisabledEdge;ink=DisabledInk;
+                } else switch(tone) {
+                    case Tone.Primary:
+                        fill=pressed?Color.FromArgb(13,74,52):hovered?Color.FromArgb(18,92,66):Accent;
+                        border=fill;ink=Color.White;bold=true;break;
+                    case Tone.Warm:
+                        fill=pressed?Color.FromArgb(156,78,16):hovered?Color.FromArgb(182,94,20):Color.FromArgb(204,108,28);
+                        border=fill;ink=Color.White;bold=true;break;
+                    case Tone.WarmOutline:
+                        fill=pressed?Color.FromArgb(248,224,196):hovered?Color.FromArgb(254,238,218):Color.FromArgb(255,246,235);
+                        border=Color.FromArgb(214,132,52);ink=Color.FromArgb(158,74,14);bold=true;break;
+                    case Tone.Danger:
+                        fill=pressed?Color.FromArgb(248,216,210):hovered?Color.FromArgb(253,237,234):Color.White;
+                        border=hovered||pressed?Color.FromArgb(212,126,115):Color.FromArgb(228,176,168);
+                        ink=Danger;break;
+                    default:
+                        fill=pressed?Color.FromArgb(212,235,223):hovered?Color.FromArgb(234,245,239):Color.White;
+                        border=hovered||pressed?Color.FromArgb(120,174,150):Edge;
+                        ink=Ink;break;
+                }
+                var rect=new RectangleF(.5f,.5f,Math.Max(1,Width-1.5f),Math.Max(1,Height-1.5f));
+                using(GraphicsPath path=BoardView.Rounded(rect,6))
+                using(Brush back=new SolidBrush(fill))
+                using(Pen edge=new Pen(border,1)) {
+                    g.FillPath(back,path);
+                    g.DrawPath(edge,path);
+                }
+                if(Focused && Enabled && ShowFocusCues) {
+                    var inner=RectangleF.Inflate(rect,-2.5f,-2.5f);
+                    using(GraphicsPath focusPath=BoardView.Rounded(inner,4))
+                    using(Pen focusPen=new Pen(bold?Color.FromArgb(160,255,255,255):Color.FromArgb(130,Accent),1))
+                        g.DrawPath(focusPen,focusPath);
+                }
+                var textRect=new Rectangle(4,pressed&&Enabled?1:0,Math.Max(0,Width-8),Math.Max(0,Height));
+                const TextFormatFlags flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|
+                    TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis;
+                if(bold) using(var boldFont=new Font(Font,FontStyle.Bold)) TextRenderer.DrawText(g,Text,boldFont,textRect,ink,flags);
+                else TextRenderer.DrawText(g,Text,Font,textRect,ink,flags);
+            }
+        }
+        /// <summary>Rounded toggle button with an indicator dot that turns fully muted when disabled.</summary>
+        sealed class ToggleButton : CheckBox {
+            bool hovered,pressed;
+            public ToggleButton() {
+                SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
+                    ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+                Appearance=Appearance.Button;
+                FlatStyle=FlatStyle.Flat;
+                Cursor=Cursors.Hand;
+            }
+            protected override void OnEnabledChanged(EventArgs e) {
+                base.OnEnabledChanged(e);
+                Cursor=Enabled?Cursors.Hand:Cursors.Default;
+                if(!Enabled) { hovered=false;pressed=false; }
+                Invalidate();
+            }
+            protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hovered=true;Invalidate(); }
+            protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hovered=false;pressed=false;Invalidate(); }
+            protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if(e.Button==MouseButtons.Left) { pressed=true;Invalidate(); } }
+            protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); pressed=false;Invalidate(); }
+            protected override void OnPaint(PaintEventArgs e) {
+                var g=e.Graphics;
+                g.Clear(Parent!=null?Parent.BackColor:Color.White);
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                Color fill,border,ink;
+                if(!Enabled) {
+                    fill=DisabledFill;border=DisabledEdge;ink=DisabledInk;
+                } else if(Checked) {
+                    fill=pressed?Color.FromArgb(196,229,214):hovered?Color.FromArgb(212,238,226):Color.FromArgb(224,243,234);
+                    border=Color.FromArgb(88,164,132);ink=Color.FromArgb(17,85,61);
+                } else {
+                    fill=pressed?Color.FromArgb(212,235,223):hovered?Color.FromArgb(234,245,239):Color.White;
+                    border=hovered?Color.FromArgb(120,174,150):Edge;ink=Ink;
+                }
+                var rect=new RectangleF(.5f,.5f,Math.Max(1,Width-1.5f),Math.Max(1,Height-1.5f));
+                using(GraphicsPath path=BoardView.Rounded(rect,6))
+                using(Brush back=new SolidBrush(fill))
+                using(Pen edge=new Pen(border,1)) {
+                    g.FillPath(back,path);
+                    g.DrawPath(edge,path);
+                }
+                const TextFormatFlags measureFlags=TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix;
+                Size measured=TextRenderer.MeasureText(g,Text,Font,new Size(int.MaxValue,int.MaxValue),measureFlags);
+                const float dot=6.5f,gap=5f;
+                float startX=Math.Max(6,(Width-(dot+gap+measured.Width))/2f);
+                float dotY=(Height-dot)/2f+(pressed&&Enabled?1:0);
+                var dotRect=new RectangleF(startX,dotY,dot,dot);
+                if(!Enabled) {
+                    using(Brush b=new SolidBrush(Color.FromArgb(196,205,201))) g.FillEllipse(b,dotRect);
+                } else if(Checked) {
+                    using(Brush b=new SolidBrush(Color.FromArgb(26,138,96))) g.FillEllipse(b,dotRect);
+                } else {
+                    using(Pen p=new Pen(Muted,1.4f)) g.DrawEllipse(p,dotRect);
+                }
+                var textRect=new Rectangle((int)(startX+dot+gap-1),pressed&&Enabled?1:0,
+                    Math.Max(0,Width-(int)(startX+dot+gap)-2),Height);
+                TextRenderer.DrawText(g,Text,Font,textRect,ink,
+                    TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);
+            }
+        }
+        /// <summary>Right-aligned header connection badge with a translucent pill and status dot.</summary>
+        sealed class StatusBadge : Label {
+            public StatusBadge() {
+                SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
+                    ControlStyles.OptimizedDoubleBuffer|ControlStyles.SupportsTransparentBackColor|ControlStyles.ResizeRedraw,true);
+                BackColor=Color.Transparent;
+            }
+            protected override void OnPaint(PaintEventArgs e) {
+                var g=e.Graphics;
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                const TextFormatFlags measureFlags=TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix;
+                Size measured=TextRenderer.MeasureText(g,Text,Font,new Size(int.MaxValue,int.MaxValue),measureFlags);
+                const float dot=7f,gap=6f,padLeft=10f,padRight=8f;
+                float pillW=Math.Min(ClientSize.Width-2,padLeft+dot+gap+measured.Width+padRight);
+                float pillH=Math.Min(ClientSize.Height-2,22f);
+                var pill=new RectangleF(ClientSize.Width-pillW-1,(ClientSize.Height-pillH)/2f,pillW,pillH);
+                using(GraphicsPath path=BoardView.Rounded(pill,pillH/2f))
+                using(Brush back=new SolidBrush(Color.FromArgb(56,0,0,0)))
+                using(Pen rim=new Pen(Color.FromArgb(48,255,255,255),1)) {
+                    g.FillPath(back,path);g.DrawPath(rim,path);
+                }
+                using(Brush dotBrush=new SolidBrush(ForeColor))
+                    g.FillEllipse(dotBrush,pill.Left+padLeft,pill.Top+(pillH-dot)/2f,dot,dot);
+                int textLeft=(int)(pill.Left+padLeft+dot+gap-2);
+                var textRect=new Rectangle(textLeft,(int)pill.Top,Math.Max(0,(int)pill.Right-textLeft-2),(int)pillH);
+                TextRenderer.DrawText(g,Text,Font,textRect,ForeColor,
+                    TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);
+            }
+        }
+        /// <summary>Sidebar status bar with a colored left accent stripe.</summary>
+        sealed class StatusBanner : Label {
+            bool warning;
+            public StatusBanner() {
+                SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
+                    ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+            }
+            public bool Warning { get { return warning; } set { if(warning!=value) { warning=value;Invalidate(); } } }
+            protected override void OnPaint(PaintEventArgs e) {
+                var g=e.Graphics;
+                g.Clear(Parent!=null?Parent.BackColor:Color.White);
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                var rect=new RectangleF(.5f,.5f,Math.Max(1,Width-1.5f),Math.Max(1,Height-1.5f));
+                using(GraphicsPath path=BoardView.Rounded(rect,5))
+                using(Brush fill=new SolidBrush(BackColor))
+                using(Pen edge=new Pen(warning?Color.FromArgb(232,192,140):Color.FromArgb(208,224,216),1)) {
+                    g.FillPath(fill,path);g.DrawPath(edge,path);
+                }
+                using(Brush stripe=new SolidBrush(warning?Color.FromArgb(212,130,36):Accent))
+                    g.FillRectangle(stripe,1,4,3,Math.Max(0,Height-8));
+                var textRect=new Rectangle(10,2,Math.Max(0,Width-16),Math.Max(0,Height-4));
+                TextRenderer.DrawText(g,Text,Font,textRect,ForeColor,
+                    TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak);
+            }
+        }
+        /// <summary>Disc count card with a piece icon; the side to move gets a highlighted border and accent bar.</summary>
+        sealed class CountLabel : Label {
+            readonly bool black;
+            bool active;
+            public CountLabel(bool black) {
+                this.black=black;
+                SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+            }
+            public bool Active { get { return active; } set { if(active!=value) { active=value;Invalidate(); } } }
+            protected override void OnPaint(PaintEventArgs e) {
+                var g=e.Graphics;
+                g.Clear(Parent!=null?Parent.BackColor:Color.White);
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                var rect=new RectangleF(.5f,.5f,Math.Max(1,ClientSize.Width-1.5f),Math.Max(1,ClientSize.Height-1.5f));
+                Color border=active?Accent:black?Color.FromArgb(232,212,188):Color.FromArgb(188,224,218);
+                using(GraphicsPath path=BoardView.Rounded(rect,5))
+                using(Brush back=new SolidBrush(BackColor))
+                using(Pen edge=new Pen(border,active?1.5f:1f)) {
+                    g.FillPath(back,path);g.DrawPath(edge,path);
+                }
+                Size text=TextRenderer.MeasureText(g,Text,Font,Size.Empty,TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
+                float disc=Math.Min(17,ClientSize.Height-14);
+                float left=(ClientSize.Width-(disc+8+text.Width))/2f;
+                int shift=active?1:0;
+                var circle=new RectangleF(left,(ClientSize.Height-disc)/2f-shift,disc,disc);
+                using(Brush fill=new SolidBrush(black?Color.FromArgb(26,30,30):Color.White))
+                using(Pen rim=new Pen(black?Color.FromArgb(26,30,30):Color.FromArgb(136,154,146),1.2f)) {
+                    g.FillEllipse(fill,circle);g.DrawEllipse(rim,circle);
+                }
+                var textRect=new Rectangle((int)(left+disc+8),0,Math.Max(0,ClientSize.Width-(int)(left+disc+8)-4),ClientSize.Height-shift*2);
+                TextRenderer.DrawText(g,Text,Font,textRect,ForeColor,
+                    TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine);
+                if(active) using(Brush bar=new SolidBrush(Accent)) g.FillRectangle(bar,4,ClientSize.Height-4,Math.Max(0,ClientSize.Width-8),3);
+            }
+        }
         static readonly Color Ink=Color.FromArgb(26,52,46),Muted=Color.FromArgb(72,98,89);
-        static readonly Color Canvas=Color.FromArgb(233,241,237),Tint=Color.FromArgb(240,247,243);
+        internal static readonly Color Canvas=Color.FromArgb(233,241,237),Tint=Color.FromArgb(240,247,243);
         static readonly Color Warm=Color.FromArgb(251,239,225),Cool=Color.FromArgb(227,246,244);
+        static readonly Color Accent=Color.FromArgb(23,108,78),Danger=Color.FromArgb(184,59,46);
+        static readonly Color Edge=Color.FromArgb(192,211,202),CardEdge=Color.FromArgb(208,223,216);
+        static readonly Color DisabledFill=Color.FromArgb(242,245,243),DisabledInk=Color.FromArgb(154,169,162),DisabledEdge=Color.FromArgb(220,228,224);
+        readonly ToolTip tips=new ToolTip { AutoPopDelay=8000,InitialDelay=450,ReshowDelay=150 };
+        readonly Label boardHint=new Label(),colLabel=Label("列 (D)");
         readonly HostSession session=new HostSession();
         readonly GameArchive archive;
         readonly Func<SerialSettings,ITransport> serialFactory;
         readonly BoardView board=new BoardView();
         readonly ComboBox mode=new ComboBox(),ports=new ComboBox(),baud=new ComboBox(),bits=new ComboBox(),parity=new ComboBox(),stops=new ComboBox();
-        readonly Button connect=new Button(),disconnect=new Button(),refresh=new Button(),move=new Button(),finish=new Button();
-        readonly Button startGame=new Button(),pauseGame=new Button(),resumeGame=new Button(),endGame=new Button();
-        readonly Button restartGame=new Button(),applyMode=new Button(),toggleEdit=new Button(),editCell=new Button(),history=new Button();
-        readonly Button aiSettings=new Button();
-        readonly Button undo=new Button();
+        readonly UiButton connect=new UiButton(),disconnect=new UiButton(),refresh=new UiButton(),move=new UiButton(),finish=new UiButton();
+        readonly UiButton startGame=new UiButton(),pauseGame=new UiButton(),resumeGame=new UiButton(),endGame=new UiButton();
+        readonly UiButton restartGame=new UiButton(),applyMode=new UiButton(),toggleEdit=new UiButton(),editCell=new UiButton(),history=new UiButton();
+        readonly UiButton aiSettings=new UiButton();
+        readonly UiButton undo=new UiButton();
         readonly ComboBox gameMode=new ComboBox(),piece=new ComboBox();
         readonly NumericUpDown limit=new NumericUpDown { Minimum=1,Maximum=3600,Value=180 };
         readonly NumericUpDown row=new NumericUpDown(),col=new NumericUpDown();
-        readonly Label status=new Label(),turn=new Label(),connection=new Label();
-        readonly Label blackCount=new Label(),whiteCount=new Label(),logTitle=Label("通信日志");
+        readonly StatusBanner status=new StatusBanner();
+        readonly Label turn=new Label();
+        readonly StatusBadge connection=new StatusBadge();
+        readonly CountLabel blackCount=new CountLabel(true),whiteCount=new CountLabel(false);
+        readonly Label logTitle=Label("通信日志");
         readonly Label scoring=new Label();
         readonly Label clock=new ClockLabel();
         readonly RowStyle clockRow=new RowStyle(SizeType.Absolute,0);
         readonly Label aiOutlook=new Label(),aiRates=new Label();
-        readonly CheckBox liveOdds=new CheckBox { Name="liveOdds",Text="关闭实时胜率",Checked=true,Appearance=Appearance.Button,
-            FlatStyle=FlatStyle.Flat,Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,Margin=new Padding(3,2,3,2) };
+        readonly ToggleButton liveOdds=new ToggleButton { Name="liveOdds",Text="关闭实时胜率",Checked=true,
+            Dock=DockStyle.Fill,Margin=new Padding(3,2,3,2) };
         readonly RowStyle scoreRow=new RowStyle(SizeType.Absolute,49);
         readonly RowStyle aiOutlookRow=new RowStyle(SizeType.Absolute,0),aiRatesRow=new RowStyle(SizeType.Absolute,0);
         readonly Label limitLabel=Label("时长 (s)");
@@ -187,24 +543,48 @@ namespace Othello.Basic {
             box.SelectedIndex=selected;
         }
         internal static void StyleButton(Button button,bool primary=false) {
+            StyleButton(button,primary?Tone.Primary:Tone.Normal);
+        }
+        internal static void StyleButton(Button button,Tone tone) {
+            var ui=button as UiButton;
+            if(ui!=null) { ui.ButtonTone=tone;return; }
             button.FlatStyle=FlatStyle.Flat;
             button.UseVisualStyleBackColor=false;
-            button.FlatAppearance.MouseOverBackColor=primary?Color.FromArgb(18,86,63):Color.FromArgb(222,237,229);
+            button.FlatAppearance.BorderSize=1;
             Action applyColors=delegate {
-                bool accent=primary&&button.Enabled;
-                button.BackColor=accent?Color.FromArgb(23,108,78):button.Enabled?Tint:Color.FromArgb(239,242,240);
-                button.ForeColor=accent?Color.White:button.Enabled?Ink:Muted;
-                button.FlatAppearance.BorderColor=accent?button.BackColor:Color.FromArgb(193,209,202);
+                bool on=button.Enabled;
+                if(!on) {
+                    button.BackColor=DisabledFill;button.ForeColor=DisabledInk;
+                    button.FlatAppearance.BorderColor=DisabledEdge;
+                    button.FlatAppearance.MouseOverBackColor=button.FlatAppearance.MouseDownBackColor=DisabledFill;
+                    button.Cursor=Cursors.Default;
+                    return;
+                }
+                button.Cursor=Cursors.Hand;
+                bool accent=tone==Tone.Primary;
+                button.BackColor=accent?Accent:Color.White;
+                button.ForeColor=accent?Color.White:tone==Tone.Danger?Danger:Ink;
+                button.FlatAppearance.BorderColor=accent?Accent:tone==Tone.Danger?Color.FromArgb(228,176,168):Edge;
+                button.FlatAppearance.MouseOverBackColor=accent?Color.FromArgb(18,92,66):tone==Tone.Danger?Color.FromArgb(253,237,234):Color.FromArgb(234,245,239);
             };
             applyColors();
             button.EnabledChanged+=delegate { applyColors(); };
         }
-        static void Button(Button button,string text,EventHandler handler,bool primary=false) {
+        void Button(UiButton button,string text,EventHandler handler,string tip,Tone tone=Tone.Normal) {
             button.Text=text;
             button.Dock=DockStyle.Fill;
             button.Margin=new Padding(3,2,3,2);
-            StyleButton(button,primary);
+            button.ButtonTone=tone;
             button.Click+=handler;
+            tips.SetToolTip(button,tip);
+        }
+        static TableLayoutPanel Card(TableLayoutPanel grid) {
+            grid.BackColor=Color.White;
+            grid.Paint+=delegate(object sender,PaintEventArgs e) {
+                using(Pen edge=new Pen(CardEdge))
+                    e.Graphics.DrawRectangle(edge,0,0,grid.Width-1,grid.Height-1);
+            };
+            return grid;
         }
         static TableLayoutPanel Grid(int columns,params int[] heights) {
             var grid=new TableLayoutPanel { Dock=DockStyle.Fill,Margin=Padding.Empty,
@@ -231,29 +611,54 @@ namespace Othello.Basic {
 
             var title=Grid(2,0);
             title.BackColor=Color.FromArgb(17,55,47);
-            title.Padding=new Padding(17,0,17,0);
+            title.Padding=new Padding(54,0,16,2);
             title.Margin=new Padding(0,0,0,8);
-            title.ColumnStyles[0].Width=63;title.ColumnStyles[1].Width=37;
-            title.Controls.Add(new Label { Text="智能黑白棋对弈系统",Dock=DockStyle.Fill,
-                TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font.FontFamily,17,FontStyle.Bold),
+            title.ColumnStyles[0].Width=61;title.ColumnStyles[1].Width=39;
+            title.Resize+=delegate { title.Invalidate(); };
+            title.Paint+=delegate(object sender,PaintEventArgs e) {
+                var g=e.Graphics;
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                var rect=title.ClientRectangle;
+                if(rect.Width<=0 || rect.Height<=0) return;
+                using(var grad=new LinearGradientBrush(rect,Color.FromArgb(14,50,42),Color.FromArgb(26,80,66),LinearGradientMode.Horizontal))
+                    g.FillRectangle(grad,rect);
+                using(Brush accentBar=new SolidBrush(Color.FromArgb(52,158,118)))
+                    g.FillRectangle(accentBar,0,rect.Height-2,rect.Width,2);
+                // Subtle two-disc Othello emblem in the left padding area.
+                float cy=rect.Height/2f-1f;
+                using(Brush bFill=new SolidBrush(Color.FromArgb(18,24,23)))
+                using(Pen bRim=new Pen(Color.FromArgb(110,180,154),1.4f))
+                using(Brush wFill=new SolidBrush(Color.FromArgb(245,250,247)))
+                using(Pen wRim=new Pen(Color.FromArgb(14,50,42),1.4f)) {
+                    g.FillEllipse(bFill,14,cy-12,20,20);g.DrawEllipse(bRim,14,cy-12,20,20);
+                    g.FillEllipse(wFill,25,cy-6,20,20);g.DrawEllipse(wRim,25,cy-6,20,20);
+                }
+            };
+            title.Controls.Add(new Label { Text="智能黑白棋对弈系统",Dock=DockStyle.Fill,BackColor=Color.Transparent,
+                TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font.FontFamily,16.5f,FontStyle.Bold),
                 ForeColor=Color.White },0,0);
-            var headerDetails=Grid(1,24,0);
-            headerDetails.Padding=new Padding(8,3,0,4);
+            var headerDetails=Grid(1,26,0);
+            headerDetails.BackColor=Color.Transparent;
+            headerDetails.Padding=new Padding(8,4,0,4);
             connection.Dock=DockStyle.Fill;
-            connection.Font=new Font(Font,FontStyle.Bold);
+            connection.Font=new Font(Font.FontFamily,9.5f,FontStyle.Bold);
             connection.TextAlign=ContentAlignment.MiddleRight;
             connection.Margin=Padding.Empty;
             headerDetails.Controls.Add(connection,0,0);
             var members=Grid(2,0);
-            members.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,80);
+            members.BackColor=Color.Transparent;
+            members.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,74);
             var membersLabel=Label("项目成员");
-            membersLabel.ForeColor=Color.FromArgb(214,234,226);
-            membersLabel.Margin=new Padding(0,0,4,0);
+            membersLabel.BackColor=Color.Transparent;
+            membersLabel.ForeColor=Color.FromArgb(202,228,217);
+            membersLabel.Margin=new Padding(0,2,4,0);
             projectMembers.Dock=DockStyle.Fill;
             projectMembers.Margin=new Padding(0,3,0,0);
             projectMembers.BorderStyle=BorderStyle.FixedSingle;
-            projectMembers.BackColor=Tint;
+            projectMembers.BackColor=Color.FromArgb(246,251,248);
             projectMembers.ForeColor=Ink;
+            projectMembers.HandleCreated+=delegate { SendMessage(projectMembers.Handle,0x1501,IntPtr.Zero,"输入成员姓名…"); };
+            tips.SetToolTip(projectMembers,"可填写本次演示或课程设计小组成员姓名");
             members.Controls.Add(membersLabel,0,0);members.Controls.Add(projectMembers,1,0);
             headerDetails.Controls.Add(members,0,1);
             title.Controls.Add(headerDetails,1,0);
@@ -268,17 +673,15 @@ namespace Othello.Basic {
             boardArea.BackColor=board.BackColor;
             board.Dock=DockStyle.Fill;board.Margin=Padding.Empty;
             boardArea.Controls.Add(board,0,0);
-            boardArea.Controls.Add(new Label {
-                Dock=DockStyle.Fill,Margin=Padding.Empty,TextAlign=ContentAlignment.MiddleCenter,
-                ForeColor=Color.FromArgb(214,234,226),Text="棋盘快捷键  ·  方向键选格    Enter 确认    Ctrl+Z 悔棋"
-            },0,1);
+            boardHint.Dock=DockStyle.Fill;boardHint.Margin=Padding.Empty;boardHint.TextAlign=ContentAlignment.MiddleCenter;
+            boardHint.ForeColor=Color.FromArgb(200,228,215);
+            boardArea.Controls.Add(boardHint,0,1);
             body.Controls.Add(boardArea,0,0);
             body.Controls.Add(BuildSidebar(),1,0);
             layout.Controls.Add(body,0,3);
         }
         Control BuildConnectionControls() {
-            var serial=Grid(2,0);
-            serial.BackColor=Color.White;
+            var serial=Card(Grid(2,0));
             serial.Padding=new Padding(9,9,9,8);
             serial.Margin=new Padding(0,0,0,8);
             serial.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,306);
@@ -295,22 +698,21 @@ namespace Othello.Basic {
             AddField(fields,3,"数据位",bits);AddField(fields,4,"校验",parity);AddField(fields,5,"停止位",stops);
             serial.Controls.Add(fields,0,0);
             var actions=Grid(3,0);
-            Button(connect,"连接",OnConnect,true);
-            Button(disconnect,"断开",delegate { Disconnect(); });
+            Button(connect,"连接",OnConnect,"按所选连接方式建立会话（离线模拟或真实串口）",Tone.Primary);
+            Button(disconnect,"断开",delegate { Disconnect(); },"断开当前会话，棋盘随之清空",Tone.Danger);
             Button(refresh,"刷新棋盘",delegate { Safe(delegate {
                 failedAiPosition=submittedPosition=null;
                 analyzedPosition=null;
                 session.Refresh();
-            }); });
+            }); },"重新读取下位机棋盘；棋盘待同步或板卡重启后使用");
             actions.Controls.Add(connect,0,0);actions.Controls.Add(disconnect,1,0);actions.Controls.Add(refresh,2,0);
             serial.Controls.Add(actions,1,0);
             return serial;
         }
         Control BuildSidebar() {
-            var sidebar=Grid(1,31,36,49,52,39,49,44,23,0,44);
+            var sidebar=Card(Grid(1,31,36,49,52,39,49,44,23,0,44));
             sidebar.RowStyles[2]=scoreRow;
             sidebar.Padding=new Padding(12,9,12,8);
-            sidebar.BackColor=Color.White;
             turn.Dock=DockStyle.Fill;
             turn.TextAlign=ContentAlignment.MiddleLeft;
             turn.Font=new Font(Font.FontFamily,12,FontStyle.Bold);
@@ -318,6 +720,7 @@ namespace Othello.Basic {
             var pieces=Grid(2,0);
             blackCount.BackColor=Warm;whiteCount.BackColor=Cool;
             blackCount.Dock=whiteCount.Dock=DockStyle.Fill;
+            blackCount.Margin=new Padding(0,0,3,2);whiteCount.Margin=new Padding(3,0,0,2);
             blackCount.TextAlign=whiteCount.TextAlign=ContentAlignment.MiddleCenter;
             blackCount.Font=whiteCount.Font=new Font(Font,FontStyle.Bold);
             pieces.Controls.Add(blackCount,0,0);pieces.Controls.Add(whiteCount,1,0);
@@ -336,7 +739,12 @@ namespace Othello.Basic {
             aiOutlook.AutoEllipsis=aiRates.AutoEllipsis=true;
             aiOutlook.Visible=aiRates.Visible=false;
             var scores=Grid(1,0,0,0,0);
-            scores.BackColor=Tint;scores.RowStyles[0]=clockRow;
+            scores.BackColor=Tint;scores.Padding=new Padding(1);scores.Margin=new Padding(0,2,0,2);
+            scores.Paint+=delegate(object sender,PaintEventArgs e) {
+                using(Pen edge=new Pen(Color.FromArgb(210,226,218)))
+                    e.Graphics.DrawRectangle(edge,0,0,scores.Width-1,scores.Height-1);
+            };
+            scores.RowStyles[0]=clockRow;
             scores.RowStyles[2]=aiOutlookRow;scores.RowStyles[3]=aiRatesRow;
             scores.Controls.Add(clock,0,0);scores.Controls.Add(scoring,0,1);
             scores.Controls.Add(aiOutlook,0,2);scores.Controls.Add(aiRates,0,3);
@@ -349,25 +757,28 @@ namespace Othello.Basic {
             gameMode.SelectedIndexChanged+=delegate { UpdateModeInput(); };
             AddField(settings,0,"新局模式",gameMode);
             AddField(settings,1,limitLabel,limit);
-            Button(applyMode,"设定模式",delegate { Safe(ApplyMode); });
+            Button(applyMode,"设定模式",delegate { Safe(ApplyMode); },"按所选模式和参数开始新局，累计成绩会清零");
+            tips.SetToolTip(gameMode,"下一局使用的模式；点「设定模式」后生效");
+            tips.SetToolTip(limit,"计时模式为每方秒数，AI 对弈为 Egaroucid 等级");
             settings.Controls.Add(applyMode,2,0);
             settings.SetRowSpan(applyMode,2);
             sidebar.Controls.Add(settings,0,3);
             status.Dock=DockStyle.Fill;
-            status.Padding=new Padding(7,1,5,1);status.AutoEllipsis=true;
-            status.TextAlign=ContentAlignment.MiddleLeft;
+            status.Margin=new Padding(0,2,0,2);
             sidebar.Controls.Add(status,0,4);
 
             var coordinates=Grid(4,19,0);
-            coordinates.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,50);
-            coordinates.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,50);
+            coordinates.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,52);
+            coordinates.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,52);
             coordinates.ColumnStyles[3]=new ColumnStyle(SizeType.Absolute,74);
             row.Minimum=col.Minimum=1;row.Maximum=col.Maximum=8;row.Value=3;col.Value=4;
-            AddField(coordinates,0,"行",row);AddField(coordinates,1,"列",col);
-            row.ValueChanged+=delegate { board.Row=(int)row.Value-1;board.Invalidate(); };col.ValueChanged+=delegate { board.Column=(int)col.Value-1;board.Invalidate(); };
+            AddField(coordinates,0,"行",row);AddField(coordinates,1,colLabel,col);
+            row.ValueChanged+=delegate { board.Row=(int)row.Value-1;board.Invalidate();UpdateBoardHint(); };
+            col.ValueChanged+=delegate { board.Column=(int)col.Value-1;board.Invalidate();UpdateBoardHint(); };
             board.Selected+=delegate(int r,int c) { row.Value=r+1;col.Value=c+1; };
-            Button(move,"确认落子",delegate { Safe(delegate { session.Move((int)row.Value-1,(int)col.Value-1); }); },true);
-            Button(undo,"悔棋",delegate { Command(GameControl.Undo); });
+            Button(move,"确认落子",delegate { Safe(delegate { session.Move((int)row.Value-1,(int)col.Value-1); }); },
+                "在选中格落子（Enter，或直接双击棋盘格）",Tone.Primary);
+            Button(undo,"悔棋",delegate { Command(GameControl.Undo); },"撤销上一步；人机对局撤销一组应手（Ctrl+Z）");
             coordinates.Controls.Add(move,2,0);coordinates.SetRowSpan(move,2);
             coordinates.Controls.Add(undo,3,0);coordinates.SetRowSpan(undo,2);
             sidebar.Controls.Add(coordinates,0,5);
@@ -375,10 +786,12 @@ namespace Othello.Basic {
             var editTools=Grid(3,0);
             editTools.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,100);
             editTools.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,74);
-            Button(toggleEdit,"开启编辑",delegate { Command(GameControl.Edit); });
+            Button(toggleEdit,"开启编辑",delegate { Command(GameControl.Edit); },"进入或退出棋盘编辑；编辑期间双方计时冻结");
             Combo(piece,new[]{"空格","黑棋","白棋"},1);
             piece.Dock=DockStyle.Fill;piece.Margin=new Padding(4,10,4,0);
-            Button(editCell,"编辑选中格",delegate { Safe(delegate { session.Edit((int)row.Value-1,(int)col.Value-1,piece.SelectedIndex); }); });
+            tips.SetToolTip(piece,"编辑时写入选中格的内容");
+            Button(editCell,"编辑选中格",delegate { Safe(delegate { session.Edit((int)row.Value-1,(int)col.Value-1,piece.SelectedIndex); }); },
+                "把选中格改为左侧所选内容（编辑时 Enter 或双击同样生效）",Tone.Warm);
             editTools.Controls.Add(toggleEdit,0,0);editTools.Controls.Add(piece,1,0);
             editTools.Controls.Add(editCell,2,0);sidebar.Controls.Add(editTools,0,6);
             board.KeyDown+=delegate(object sender,KeyEventArgs e) {
@@ -387,33 +800,47 @@ namespace Othello.Basic {
                 else return;
                 e.SuppressKeyPress=true;
             };
+            board.Activated+=delegate { (editCell.Enabled?editCell:move).PerformClick(); };
             log.Multiline=true;log.ReadOnly=true;log.ScrollBars=ScrollBars.Vertical;log.Dock=DockStyle.Fill;
-            log.Font=new Font("Consolas",9);log.BackColor=Tint;log.BorderStyle=BorderStyle.FixedSingle;
-            sidebar.Controls.Add(logTitle,0,7);sidebar.Controls.Add(log,0,8);
-            Button(finish,"结束上位机",delegate { Shutdown(); });sidebar.Controls.Add(finish,0,9);
+            log.Font=new Font("Consolas",8.5f);log.BackColor=Tint;log.ForeColor=Muted;log.BorderStyle=BorderStyle.None;
+            var logFrame=new Panel { Dock=DockStyle.Fill,Padding=new Padding(1),Margin=new Padding(0,0,0,3),BackColor=CardEdge };
+            logFrame.Controls.Add(log);
+            sidebar.Controls.Add(logTitle,0,7);sidebar.Controls.Add(logFrame,0,8);
+            Button(finish,"结束上位机",delegate { Shutdown(); },"断开会话并让 Main.vi 退出循环",Tone.Danger);
+            sidebar.Controls.Add(finish,0,9);
+            UpdateBoardHint();
             return sidebar;
+        }
+        void UpdateBoardHint() {
+            char colChar=(char)('A'+(int)col.Value-1);
+            colLabel.Text="列 ("+colChar+")";
+            string square=colChar.ToString()+(int)row.Value;
+            if(board.Board==null)
+                boardHint.Text="连接后即可落子   ·   单击选格   双击 / Enter 落子   方向键移动   Ctrl+Z 悔棋";
+            else if(editCell.Enabled)
+                boardHint.Text="编辑模式  ·  已选 "+square+"   ·   单击选格   双击 / Enter 写入所选棋子";
+            else
+                boardHint.Text="已选 "+square+"   ·   单击选格   双击 / Enter 落子   方向键移动   Ctrl+Z 悔棋";
         }
         Control BuildGameControls() {
             var actions=Grid(2,0);
             actions.ColumnStyles[0].Width=60;actions.ColumnStyles[1].Width=40;
             actions.Margin=new Padding(0,0,0,8);
-            var matchActions=Grid(5,0);
-            matchActions.BackColor=Color.White;
+            var matchActions=Card(Grid(5,0));
             matchActions.Margin=new Padding(0,0,8,0);
-            matchActions.Padding=new Padding(6,2,6,2);
-            var utilities=Grid(3,0);
-            utilities.BackColor=Color.White;
-            utilities.Padding=new Padding(6,2,6,2);
-            Button(startGame,"开始",delegate { Command(GameControl.Start); });
-            Button(pauseGame,"暂停",delegate { Command(GameControl.Pause); });
-            Button(resumeGame,"继续",delegate { Command(GameControl.Resume); });
-            Button(endGame,"结束对局",delegate { Command(GameControl.End); });
-            Button(restartGame,"重开本局",delegate { Command(GameControl.Restart); });
-            Button(history,"回放与排行",delegate { Safe(delegate { using(var window=new ArchiveWindow(archive,ReadEgaroucidPath)) window.ShowDialog(this); }); });
-            Button(aiSettings,"AI 设置",delegate { Safe(SelectEgaroucid); });
-            liveOdds.FlatAppearance.BorderColor=Color.FromArgb(193,209,202);
-            liveOdds.FlatAppearance.CheckedBackColor=Color.FromArgb(196,226,213);
-            liveOdds.BackColor=Tint;
+            matchActions.Padding=new Padding(6,3,6,3);
+            var utilities=Card(Grid(3,0));
+            utilities.ColumnStyles[0].Width=33;utilities.ColumnStyles[1].Width=27;utilities.ColumnStyles[2].Width=40;
+            utilities.Padding=new Padding(6,3,6,3);
+            Button(startGame,"开始",delegate { Command(GameControl.Start); },"上一局结束后开始新一局",Tone.Primary);
+            Button(pauseGame,"暂停",delegate { Command(GameControl.Pause); },"暂停对局并冻结计时");
+            Button(resumeGame,"继续",delegate { Command(GameControl.Resume); },"从暂停处继续对局",Tone.Primary);
+            Button(endGame,"结束对局",delegate { Command(GameControl.End); },"立即结束当前对局",Tone.Danger);
+            Button(restartGame,"重开本局",delegate { Command(GameControl.Restart); },"按当前模式从开局重新开始");
+            Button(history,"回放与排行",delegate { Safe(delegate { using(var window=new ArchiveWindow(archive,ReadEgaroucidPath)) window.ShowDialog(this); }); },
+                "查看历史对局回放、复盘分析和排行榜");
+            Button(aiSettings,"AI 设置",delegate { Safe(SelectEgaroucid); },"选择 Egaroucid 控制台程序路径");
+            tips.SetToolTip(liveOdds,"AI 对弈时显示或隐藏实时胜率估计");
             liveOdds.CheckedChanged+=delegate {
                 liveOdds.Text=liveOdds.Checked?"关闭实时胜率":"开启实时胜率";
                 Render(); TickLiveOdds();
@@ -668,6 +1095,22 @@ namespace Othello.Basic {
             else outlook="局势估计 · 分析中…";
             aiOutlook.Text=outlook;
         }
+        static int DetectLastMove(BoardState previous,BoardState current) {
+            if(previous==null || current==null || current.Standby || current.Revision<=previous.Revision) return -1;
+            if(previous.Match!=null && current.Match!=null &&
+                (previous.Match.Mode!=current.Match.Mode || previous.Match.Round!=current.Match.Round ||
+                 current.Match.Phase==GamePhase.Editing)) return -1;
+            int placed=-1;
+            for(int i=0;i<64;i++) {
+                char before=previous.Cells[i],after=current.Cells[i];
+                if(before!='0' && after=='0') return -1;
+                if(before=='0' && after!='0') {
+                    if(placed>=0) return -1;
+                    placed=i;
+                }
+            }
+            return placed;
+        }
         static string ClockText(uint milliseconds) {
             uint seconds=(milliseconds+999u)/1000u;
             return (seconds/60).ToString("D2")+":"+(seconds%60).ToString("D2");
@@ -703,20 +1146,33 @@ namespace Othello.Basic {
             restartGame.Enabled=ready&&!legacyTimed;
             undo.Enabled=ready&&!legacyTimed&&match.CanUndo;
             applyMode.Enabled=gameMode.Enabled=limit.Enabled=ready;
-            editCell.Enabled=piece.Enabled=ready&&!legacyTimed&&match.Phase==GamePhase.Editing;
-            toggleEdit.Text=match!=null&&match.Phase==GamePhase.Editing?"退出编辑":"开启编辑";
+            bool editing=match!=null&&match.Phase==GamePhase.Editing;
+            editCell.Enabled=piece.Enabled=ready&&!legacyTimed&&editing;
+            toggleEdit.Text=editing?"退出编辑":"开启编辑";
+            toggleEdit.ButtonTone=editing?Tone.WarmOutline:Tone.Normal;
             string source=realSerial?ports.Text:"离线模拟";
             connection.Text=!active?"请运行 Main.vi":connecting?"正在打开 "+source+"…":
                 !connected?"未连接":source+(synced?" · 棋盘已同步":session.Waiting?" · 正在同步":" · 棋盘待同步");
-            connection.ForeColor=synced?Color.FromArgb(151,239,194):connected||connecting?
-                Color.FromArgb(255,222,170):Color.FromArgb(219,233,226);
+            connection.ForeColor=synced?Color.FromArgb(148,240,192):connected||connecting?
+                Color.FromArgb(255,218,158):Color.FromArgb(204,224,215);
             BoardState previousBoard=board.Board;
             board.Board=state;
-            if(previousBoard==null?state!=null:state==null||previousBoard.Cells!=state.Cells) board.Invalidate();
+            if(previousBoard==null?state!=null:state==null||previousBoard.Cells!=state.Cells) {
+                board.LastMove=DetectLastMove(previousBoard,state);
+                board.Invalidate();
+            }
+            board.ShowHints=move.Enabled;
+            board.Placeholder=!active?"请运行 Main.vi":connecting?"正在连接…":!connected?"选择连接方式，点击「连接」开始":"等待棋盘同步…";
+            UpdateBoardHint();
+            bool playing=synced&&state.Status==0&&!state.Standby&&(match==null||match.Phase==GamePhase.Running);
+            blackCount.Active=playing&&state.Turn==1;
+            whiteCount.Active=playing&&state.Turn==2;
             string message=egaroucidTurn?(SamePosition(failedAiPosition,state)?aiFailure:"Egaroucid 正在思考…"):session.Message;
             status.Text=archiveError==null?message:message+Environment.NewLine+"棋局保存失败："+archiveError;
-            status.BackColor=connected&&!synced?Warm:Tint;
-            status.ForeColor=connected&&!synced?Color.FromArgb(103,54,16):Muted;
+            bool warn=connected&&!synced;
+            status.Warning=warn;
+            status.BackColor=warn?Warm:Tint;
+            status.ForeColor=warn?Color.FromArgb(118,58,14):Muted;
             turn.Text=state==null?"当前回合：—":!synced?"等待棋盘同步":
                 state.Standby?"待机 · 按实体 S4 开局":
                 state.Status==1?GameArchive.Outcome(state):
@@ -747,6 +1203,6 @@ namespace Othello.Basic {
             RenderAiSummary(state,aiMode);
             string text=session.LogText;if(log.Text!=text) { log.Text=text;log.SelectionStart=log.TextLength;log.ScrollToCaret(); }
         }
-        protected override void Dispose(bool disposing) { if(disposing) { connectionAttempt++;stopped=true;timer.Dispose();StopEgaroucid();session.Dispose(); }base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) { if(disposing) { connectionAttempt++;stopped=true;timer.Dispose();tips.Dispose();StopEgaroucid();session.Dispose(); }base.Dispose(disposing); }
     }
 }
