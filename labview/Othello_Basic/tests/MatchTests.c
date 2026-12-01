@@ -169,12 +169,12 @@ static void exercise_standby(void)
     check(!snapshot.standby && snapshot.result == OT_RESULT_NONE && snapshot.game.black == 2u &&
         snapshot.game.white == 2u && snapshot.game.turn == OT_BLACK,"S4 opens a fresh board after standby");
 
-    check(app_led_board_pixel(OT_EMPTY,1u,OT_BLACK)==0x0E3800u &&
-        app_led_board_pixel(OT_EMPTY,1u,OT_WHITE)==0x380038u &&
+    check(app_led_board_pixel(OT_EMPTY,1u,OT_BLACK)==0x1C3800u &&
+        app_led_board_pixel(OT_EMPTY,1u,OT_WHITE)==0x1C0038u &&
         app_led_board_pixel(OT_BLACK,0u,OT_WHITE)==0x0C3000u &&
         app_led_board_pixel(OT_WHITE,0u,OT_BLACK)==0x300030u &&
         app_led_board_pixel(OT_EMPTY,0u,OT_WHITE)==0u,
-        "empty-square previews blink in the same hue as the committed piece");
+        "black previews blink amber and white previews blink blue, with the original colors for placed pieces");
 }
 
 static void test_welcome_animation(void)
