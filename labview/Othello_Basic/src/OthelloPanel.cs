@@ -34,6 +34,7 @@ namespace Othello.Basic {
             MinimumSize=new Size(320,320);
             SetStyle(ControlStyles.Selectable,true);
             TabStop=true;
+            ImeMode=ImeMode.Disable;
             AccessibleName="黑白棋棋盘";
             Cursor=Cursors.Hand;
         }
@@ -204,24 +205,35 @@ namespace Othello.Basic {
         }
         protected override bool IsInputKey(Keys keyData) {
             switch(keyData) {
-                case Keys.Up: case Keys.Down: case Keys.Left: case Keys.Right: case Keys.Enter:
+                case Keys.Up: case Keys.Down: case Keys.Left: case Keys.Right:
+                case Keys.Enter: case Keys.Control|Keys.Z:
                     return true;
                 default: return base.IsInputKey(keyData);
             }
         }
-        protected override void OnKeyDown(KeyEventArgs e) {
-            base.OnKeyDown(e);
-            if(e.Handled || e.Modifiers!=Keys.None) return;
+        protected override void WndProc(ref Message m) {
+            if(m.Msg==0x0087) { // WM_GETDLGCODE: ask host containers (including LabVIEW) to forward arrows & Enter
+                m.Result=(IntPtr)0x0005; // DLGC_WANTARROWS | DLGC_WANTALLKEYS
+                return;
+            }
+            base.WndProc(ref m);
+        }
+        internal bool MoveSelection(Keys key) {
             int row=Row,col=Column;
-            switch(e.KeyCode) {
+            switch(key) {
                 case Keys.Up: row=Math.Max(0,row-1);break;
                 case Keys.Down: row=Math.Min(7,row+1);break;
                 case Keys.Left: col=Math.Max(0,col-1);break;
                 case Keys.Right: col=Math.Min(7,col+1);break;
-                default: return;
+                default: return false;
             }
             SelectSquare(row,col);
-            e.SuppressKeyPress=true;
+            return true;
+        }
+        protected override void OnKeyDown(KeyEventArgs e) {
+            base.OnKeyDown(e);
+            if(e.Handled || e.Modifiers!=Keys.None) return;
+            if(MoveSelection(e.KeyCode)) e.SuppressKeyPress=true;
         }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
@@ -245,8 +257,34 @@ namespace Othello.Basic {
             }
         }
         const int EgaroucidModeIndex=3;
+        internal const string DefaultMembers="章灿灿、李成康、王黄宇翀";
+        const int WH_GETMESSAGE=3,PM_REMOVE=1,WM_NULL=0,WM_KEYDOWN=0x0100,WM_GETDLGCODE=0x0087,GA_ROOT=2;
+        const int VK_RETURN=0x0D,VK_SHIFT=0x10,VK_CONTROL=0x11,VK_MENU=0x12,VK_LEFT=0x25,VK_DOWN=0x28,VK_Z=0x5A;
+        delegate IntPtr HookProc(int code,IntPtr wParam,IntPtr lParam);
+        [StructLayout(LayoutKind.Sequential)]
+        struct NativeMsg { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int x; public int y; }
         [DllImport("user32.dll",CharSet=CharSet.Unicode)]
         static extern IntPtr SendMessage(IntPtr handle,int message,IntPtr wParam,string lParam);
+        [DllImport("user32.dll",SetLastError=true)]
+        static extern IntPtr SetWindowsHookEx(int idHook,HookProc lpfn,IntPtr hMod,uint dwThreadId);
+        [DllImport("user32.dll",SetLastError=true)]
+        static extern bool UnhookWindowsHookEx(IntPtr hhk);
+        [DllImport("user32.dll")]
+        static extern IntPtr CallNextHookEx(IntPtr hhk,int nCode,IntPtr wParam,IntPtr lParam);
+        [DllImport("user32.dll")]
+        static extern uint GetWindowThreadProcessId(IntPtr hWnd,IntPtr lpdwProcessId);
+        [DllImport("user32.dll")]
+        static extern IntPtr GetFocus();
+        [DllImport("user32.dll")]
+        static extern IntPtr GetActiveWindow();
+        [DllImport("user32.dll")]
+        static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")]
+        static extern IntPtr GetAncestor(IntPtr hWnd,uint gaFlags);
+        [DllImport("user32.dll")]
+        static extern bool IsChild(IntPtr hWndParent,IntPtr hWnd);
+        [DllImport("user32.dll")]
+        static extern short GetKeyState(int nVirtKey);
         internal enum Tone { Normal,Primary,Warm,WarmOutline,Danger }
         /// <summary>Rounded button whose disabled state stays visually quiet instead of WinForms' dark disabled flat text.</summary>
         internal sealed class UiButton : Button {
@@ -257,6 +295,7 @@ namespace Othello.Basic {
                     ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
                 FlatStyle=FlatStyle.Flat;
                 UseVisualStyleBackColor=false;
+                ImeMode=ImeMode.Disable;
                 Cursor=Cursors.Hand;
             }
             public Tone ButtonTone { get { return tone; } set { if(tone!=value) { tone=value;Invalidate(); } } }
@@ -327,6 +366,7 @@ namespace Othello.Basic {
                     ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
                 Appearance=Appearance.Button;
                 FlatStyle=FlatStyle.Flat;
+                ImeMode=ImeMode.Disable;
                 Cursor=Cursors.Hand;
             }
             protected override void OnEnabledChanged(EventArgs e) {
@@ -504,8 +544,10 @@ namespace Othello.Basic {
         readonly RowStyle aiOutlookRow=new RowStyle(SizeType.Absolute,0),aiRatesRow=new RowStyle(SizeType.Absolute,0);
         readonly Label limitLabel=Label("时长 (s)");
         readonly TextBox log=new TextBox();
-        readonly TextBox projectMembers=new TextBox { Name="projectMembers",AccessibleName="项目成员",MaxLength=120 };
+        readonly TextBox projectMembers=new TextBox { Name="projectMembers",AccessibleName="项目成员",Text=DefaultMembers,MaxLength=120,ImeMode=ImeMode.NoControl,TabStop=false };
         readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
+        readonly HookProc keyHookProc;
+        IntPtr keyHook;
         volatile bool stopped=true;
         bool connecting,active;
         int connectionAttempt;
@@ -526,6 +568,7 @@ namespace Othello.Basic {
         internal OthelloPanel(GameArchive archive,Func<SerialSettings,ITransport> serialFactory=null) {
             this.archive=archive;
             this.serialFactory=serialFactory??(settings=>new SerialTransport(settings));
+            keyHookProc=OnGetMessageHook;
             Size=new Size(1060,720);MinimumSize=new Size(1000,660);
             BackColor=Canvas;ForeColor=Ink;Font=new Font("Microsoft YaHei UI",10);
             Build();
@@ -658,7 +701,10 @@ namespace Othello.Basic {
             projectMembers.BackColor=Color.FromArgb(246,251,248);
             projectMembers.ForeColor=Ink;
             projectMembers.HandleCreated+=delegate { SendMessage(projectMembers.Handle,0x1501,IntPtr.Zero,"输入成员姓名…"); };
-            tips.SetToolTip(projectMembers,"可填写本次演示或课程设计小组成员姓名");
+            projectMembers.KeyDown+=delegate(object sender,KeyEventArgs e) {
+                if(e.KeyCode==Keys.Enter) { e.SuppressKeyPress=true;board.Focus(); }
+            };
+            tips.SetToolTip(projectMembers,"可填写或修改项目小组成员姓名");
             members.Controls.Add(membersLabel,0,0);members.Controls.Add(projectMembers,1,0);
             headerDetails.Controls.Add(members,0,1);
             title.Controls.Add(headerDetails,1,0);
@@ -757,7 +803,7 @@ namespace Othello.Basic {
             gameMode.SelectedIndexChanged+=delegate { UpdateModeInput(); };
             AddField(settings,0,"新局模式",gameMode);
             AddField(settings,1,limitLabel,limit);
-            Button(applyMode,"设定模式",delegate { Safe(ApplyMode); },"按所选模式和参数开始新局，累计成绩会清零");
+            Button(applyMode,"设定模式",delegate { Safe(ApplyMode);FocusBoard(); },"按所选模式和参数开始新局，累计成绩会清零");
             tips.SetToolTip(gameMode,"下一局使用的模式；点「设定模式」后生效");
             tips.SetToolTip(limit,"计时模式为每方秒数，AI 对弈为 Egaroucid 等级");
             settings.Controls.Add(applyMode,2,0);
@@ -776,9 +822,9 @@ namespace Othello.Basic {
             row.ValueChanged+=delegate { board.Row=(int)row.Value-1;board.Invalidate();UpdateBoardHint(); };
             col.ValueChanged+=delegate { board.Column=(int)col.Value-1;board.Invalidate();UpdateBoardHint(); };
             board.Selected+=delegate(int r,int c) { row.Value=r+1;col.Value=c+1; };
-            Button(move,"确认落子",delegate { Safe(delegate { session.Move((int)row.Value-1,(int)col.Value-1); }); },
+            Button(move,"确认落子",delegate { Safe(delegate { session.Move((int)row.Value-1,(int)col.Value-1); });FocusBoard(); },
                 "在选中格落子（Enter，或直接双击棋盘格）",Tone.Primary);
-            Button(undo,"悔棋",delegate { Command(GameControl.Undo); },"撤销上一步；人机对局撤销一组应手（Ctrl+Z）");
+            Button(undo,"悔棋",delegate { Command(GameControl.Undo);FocusBoard(); },"撤销上一步；人机对局撤销一组应手（Ctrl+Z）");
             coordinates.Controls.Add(move,2,0);coordinates.SetRowSpan(move,2);
             coordinates.Controls.Add(undo,3,0);coordinates.SetRowSpan(undo,2);
             sidebar.Controls.Add(coordinates,0,5);
@@ -786,11 +832,11 @@ namespace Othello.Basic {
             var editTools=Grid(3,0);
             editTools.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,100);
             editTools.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,74);
-            Button(toggleEdit,"开启编辑",delegate { Command(GameControl.Edit); },"进入或退出棋盘编辑；编辑期间双方计时冻结");
+            Button(toggleEdit,"开启编辑",delegate { Command(GameControl.Edit);FocusBoard(); },"进入或退出棋盘编辑；编辑期间双方计时冻结");
             Combo(piece,new[]{"空格","黑棋","白棋"},1);
             piece.Dock=DockStyle.Fill;piece.Margin=new Padding(4,10,4,0);
             tips.SetToolTip(piece,"编辑时写入选中格的内容");
-            Button(editCell,"编辑选中格",delegate { Safe(delegate { session.Edit((int)row.Value-1,(int)col.Value-1,piece.SelectedIndex); }); },
+            Button(editCell,"编辑选中格",delegate { Safe(delegate { session.Edit((int)row.Value-1,(int)col.Value-1,piece.SelectedIndex); });FocusBoard(); },
                 "把选中格改为左侧所选内容（编辑时 Enter 或双击同样生效）",Tone.Warm);
             editTools.Controls.Add(toggleEdit,0,0);editTools.Controls.Add(piece,1,0);
             editTools.Controls.Add(editCell,2,0);sidebar.Controls.Add(editTools,0,6);
@@ -832,11 +878,11 @@ namespace Othello.Basic {
             var utilities=Card(Grid(3,0));
             utilities.ColumnStyles[0].Width=33;utilities.ColumnStyles[1].Width=27;utilities.ColumnStyles[2].Width=40;
             utilities.Padding=new Padding(6,3,6,3);
-            Button(startGame,"开始",delegate { Command(GameControl.Start); },"上一局结束后开始新一局",Tone.Primary);
+            Button(startGame,"开始",delegate { Command(GameControl.Start);FocusBoard(); },"上一局结束后开始新一局",Tone.Primary);
             Button(pauseGame,"暂停",delegate { Command(GameControl.Pause); },"暂停对局并冻结计时");
-            Button(resumeGame,"继续",delegate { Command(GameControl.Resume); },"从暂停处继续对局",Tone.Primary);
+            Button(resumeGame,"继续",delegate { Command(GameControl.Resume);FocusBoard(); },"从暂停处继续对局",Tone.Primary);
             Button(endGame,"结束对局",delegate { Command(GameControl.End); },"立即结束当前对局",Tone.Danger);
-            Button(restartGame,"重开本局",delegate { Command(GameControl.Restart); },"按当前模式从开局重新开始");
+            Button(restartGame,"重开本局",delegate { Command(GameControl.Restart);FocusBoard(); },"按当前模式从开局重新开始");
             Button(history,"回放与排行",delegate { Safe(delegate { using(var window=new ArchiveWindow(archive,ReadEgaroucidPath)) window.ShowDialog(this); }); },
                 "查看历史对局回放、复盘分析和排行榜");
             Button(aiSettings,"AI 设置",delegate { Safe(SelectEgaroucid); },"选择 Egaroucid 控制台程序路径");
@@ -998,15 +1044,123 @@ namespace Othello.Basic {
         void Command(GameControl command) {
             Safe(delegate { session.Control(command); });
         }
+        static bool IsInside(Control control,IntPtr hwnd) {
+            return hwnd!=IntPtr.Zero && control.IsHandleCreated && (hwnd==control.Handle || IsChild(control.Handle,hwnd));
+        }
+        bool IsTextInput(IntPtr focus) {
+            if(IsInside(projectMembers,focus) || IsInside(ports,focus) || IsInside(limit,focus)) return true;
+            return mode.DroppedDown || ports.DroppedDown || baud.DroppedDown || bits.DroppedDown ||
+                parity.DroppedDown || stops.DroppedDown || gameMode.DroppedDown || piece.DroppedDown;
+        }
+        bool CanRouteArrow(IntPtr focus) {
+            return !IsInside(row,focus) && !IsInside(col,focus) && !IsInside(mode,focus) && !IsInside(baud,focus) &&
+                !IsInside(bits,focus) && !IsInside(parity,focus) && !IsInside(stops,focus) &&
+                !IsInside(gameMode,focus) && !IsInside(piece,focus);
+        }
+        Button FocusedOtherButton(IntPtr focus) {
+            if(focus==IntPtr.Zero) return null;
+            var button=Control.FromHandle(focus) as Button;
+            if(button==null || !button.Enabled || button==move || button==editCell || button==undo) return null;
+            return button;
+        }
+        void FocusBoard() {
+            if(!IsDisposed && active && board.CanFocus && !IsTextInput(GetFocus())) board.Focus();
+        }
+        void TriggerConfirm() {
+            if(IsDisposed || !active) return;
+            IntPtr focus=GetFocus();
+            if(IsInside(row,focus) || IsInside(col,focus)) board.Focus();
+            var action=editCell.Enabled?editCell:move;
+            if(action.Enabled) action.PerformClick();
+        }
+        void TriggerUndo() {
+            if(IsDisposed || !active || !undo.Enabled) return;
+            undo.PerformClick();
+        }
+        void InstallKeyHook() {
+            if(keyHook!=IntPtr.Zero || !IsHandleCreated || IsDisposed) return;
+            uint thread=GetWindowThreadProcessId(Handle,IntPtr.Zero);
+            if(thread!=0) keyHook=SetWindowsHookEx(WH_GETMESSAGE,keyHookProc,IntPtr.Zero,thread);
+        }
+        void RemoveKeyHook() {
+            if(keyHook==IntPtr.Zero) return;
+            UnhookWindowsHookEx(keyHook);
+            keyHook=IntPtr.Zero;
+        }
+        // Intercepts Ctrl+Z, Enter, and board arrows inside GetMessage before LabVIEW's own front-panel shortcuts consume them.
+        IntPtr OnGetMessageHook(int code,IntPtr wParam,IntPtr lParam) {
+            if(code==0 && wParam.ToInt32()==PM_REMOVE && active && !IsDisposed && IsHandleCreated && Visible) {
+                var msg=(NativeMsg)Marshal.PtrToStructure(lParam,typeof(NativeMsg));
+                if(msg.message==WM_KEYDOWN) {
+                    IntPtr root=GetAncestor(Handle,GA_ROOT);
+                    IntPtr activeWindow=GetActiveWindow();
+                    if(activeWindow==IntPtr.Zero) activeWindow=GetForegroundWindow();
+                    if(root!=IntPtr.Zero && activeWindow==root && (msg.hwnd==root || IsChild(root,msg.hwnd))) {
+                        IntPtr focus=GetFocus();
+                        if(!IsTextInput(focus)) {
+                            int vk=msg.wParam.ToInt32() & 0xFFFF;
+                            bool ctrl=(GetKeyState(VK_CONTROL) & 0x8000)!=0;
+                            bool alt=(GetKeyState(VK_MENU) & 0x8000)!=0;
+                            bool shift=(GetKeyState(VK_SHIFT) & 0x8000)!=0;
+                            bool repeat=(msg.lParam.ToInt64() & 0x40000000L)!=0;
+                            if(vk==VK_Z && ctrl && !alt && !shift) {
+                                Marshal.WriteInt32(lParam,IntPtr.Size,WM_NULL);
+                                if(!repeat) BeginInvoke(new Action(TriggerUndo));
+                            } else if(vk==VK_RETURN && !ctrl && !alt && !shift) {
+                                var button=FocusedOtherButton(focus);
+                                Marshal.WriteInt32(lParam,IntPtr.Size,WM_NULL);
+                                if(!repeat) {
+                                    if(button!=null) BeginInvoke(new Action(delegate { if(!IsDisposed && button.Enabled) button.PerformClick(); }));
+                                    else BeginInvoke(new Action(TriggerConfirm));
+                                }
+                            } else if(vk>=VK_LEFT && vk<=VK_DOWN && !ctrl && !alt && !shift && CanRouteArrow(focus)) {
+                                Marshal.WriteInt32(lParam,IntPtr.Size,WM_NULL);
+                                Keys arrow=(Keys)vk;
+                                BeginInvoke(new Action(delegate { if(!IsDisposed && active) board.MoveSelection(arrow); }));
+                            }
+                        }
+                    }
+                }
+            }
+            return CallNextHookEx(keyHook,code,wParam,lParam);
+        }
+        protected override bool ProcessCmdKey(ref Message msg,Keys keyData) {
+            if(active && !IsTextInput(GetFocus())) {
+                if(keyData==(Keys.Control|Keys.Z)) { TriggerUndo();return true; }
+                if(keyData==Keys.Enter) {
+                    var button=FocusedOtherButton(GetFocus());
+                    if(button!=null) { button.PerformClick();return true; }
+                    TriggerConfirm();
+                    return true;
+                }
+                if((keyData==Keys.Up||keyData==Keys.Down||keyData==Keys.Left||keyData==Keys.Right) && CanRouteArrow(GetFocus())) {
+                    board.MoveSelection(keyData);
+                    return true;
+                }
+            }
+            return base.ProcessCmdKey(ref msg,keyData);
+        }
+        protected override void WndProc(ref Message m) {
+            if(m.Msg==WM_GETDLGCODE) { m.Result=(IntPtr)0x0005;return; }
+            base.WndProc(ref m);
+        }
+        protected override void OnHandleCreated(EventArgs e) {
+            base.OnHandleCreated(e);
+            if(active) InstallKeyHook();
+        }
+        protected override void OnHandleDestroyed(EventArgs e) {
+            RemoveKeyHook();
+            base.OnHandleDestroyed(e);
+        }
         public void Start() {
             stopped=false;
             if(InvokeRequired) { BeginInvoke(new Action(Start)); return; }
-            active=true;timer.Start();Render();
+            active=true;InstallKeyHook();timer.Start();Render();
         }
         public void Shutdown() {
             stopped=true;
             if(InvokeRequired) { if(IsHandleCreated) BeginInvoke(new Action(Shutdown));return; }
-            active=false;connectionAttempt++;connecting=false;timer.Stop();StopEgaroucid();session.Disconnect();Render();
+            active=false;RemoveKeyHook();connectionAttempt++;connecting=false;timer.Stop();StopEgaroucid();session.Disconnect();Render();
         }
         void Disconnect() { connectionAttempt++;connecting=false;StopEgaroucid();Safe(session.Disconnect); }
         void RefreshPorts() {
@@ -1160,6 +1314,7 @@ namespace Othello.Basic {
             if(previousBoard==null?state!=null:state==null||previousBoard.Cells!=state.Cells) {
                 board.LastMove=DetectLastMove(previousBoard,state);
                 board.Invalidate();
+                if(previousBoard==null && state!=null && !state.Standby) FocusBoard();
             }
             board.ShowHints=move.Enabled;
             board.Placeholder=!active?"请运行 Main.vi":connecting?"正在连接…":!connected?"选择连接方式，点击「连接」开始":"等待棋盘同步…";
@@ -1203,6 +1358,6 @@ namespace Othello.Basic {
             RenderAiSummary(state,aiMode);
             string text=session.LogText;if(log.Text!=text) { log.Text=text;log.SelectionStart=log.TextLength;log.ScrollToCaret(); }
         }
-        protected override void Dispose(bool disposing) { if(disposing) { connectionAttempt++;stopped=true;timer.Dispose();tips.Dispose();StopEgaroucid();session.Dispose(); }base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) { if(disposing) { connectionAttempt++;stopped=true;RemoveKeyHook();timer.Dispose();tips.Dispose();StopEgaroucid();session.Dispose(); }base.Dispose(disposing); }
     }
 }
