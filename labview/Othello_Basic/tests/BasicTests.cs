@@ -211,11 +211,14 @@ class BasicTests {
             model.Control(GameControl.Mode,GameMode.ExternalAi,180);
             serial.Inject(ExternalState(0,model.State));
             WaitForPanel(()=>board.Board.Match.Mode==GameMode.ExternalAi,"S1 mode broadcast enters the same AI mode");
+            string openingOdds=WaitForLiveOdds(panel,board.Board,"hardware mode broadcast starts live odds");
             model.Move(2,3);
             serial.Inject(ExternalState(0,model.State));
             WaitForPanel(()=>board.Board.ExternalAiTurn && !move.Enabled &&
                 FindControl<Label>(panel,l=>l.Text.Contains("EN 未落子"))!=null,"without EN the physical white turn stays reserved");
             Check(serial.Last.StartsWith("@SYNC5,3,") && board.Board.Revision==3,"missing engine sends no fallback move");
+            string blackMoveOdds=WaitForLiveOdds(panel,board.Board,"hardware black move updates live odds without EN");
+            Check(openingOdds!=blackMoveOdds,"hardware opening and D3 have distinct displayed probabilities");
 
             File.WriteAllText(EgaroucidEngine.ConfigPath,enginePath);
             FindControl<ComboBox>(panel,c=>c.Items.Contains("AI 对弈")).SelectedItem="AI 对弈";
@@ -232,10 +235,20 @@ class BasicTests {
             serial.Inject(ExternalState(5,model.State));
             WaitForPanel(()=>board.Board.Turn==1 && board.Board.Black==3 && board.Board.White==3 && move.Enabled,
                 "the verified reply returns control to black");
+            string whiteMoveOdds=WaitForLiveOdds(panel,board.Board,"hardware-confirmed EN reply updates live odds");
+            Check(blackMoveOdds!=whiteMoveOdds,"the white reply replaces the old board probabilities");
+            Console.WriteLine("Serial live odds: "+openingOdds+" -> "+blackMoveOdds+" -> "+whiteMoveOdds);
             model.Control(GameControl.Mode,GameMode.Casual,180);
             serial.Inject(ExternalState(0,model.State));
             WaitForPanel(()=>board.Board.Match.Mode==GameMode.Casual && move.Enabled,"S1 exit restores ordinary play");
         }
+    }
+
+    static string WaitForLiveOdds(OthelloPanel panel,BoardState state,string message) {
+        var odds=SimulatedTransport.Estimate(state);
+        string rates="玩家（黑） "+odds.Percent(odds.Black)+"   AI（白） "+odds.Percent(odds.White)+"   平局 "+odds.Percent(odds.Draw);
+        WaitForPanel(()=>FindControl<Label>(panel,l=>l.Text.StartsWith("实时胜率 · 256 局模拟") && l.Text.EndsWith(rates))!=null,message);
+        return rates;
     }
 
     static void CheckEngineInputEncodings(string enginePath) {
@@ -275,7 +288,7 @@ class BasicTests {
                 var start=FindControl<Button>(panel,b=>b.Text=="开始");
                 var board=FindControl<BoardView>(panel,b=>true);
                 var modes=FindControl<ComboBox>(panel,c=>c.Items.Contains("AI 对弈"));
-                var live=FindControl<CheckBox>(panel,c=>c.Text=="实时胜率");
+                var live=FindControl<CheckBox>(panel,c=>c.Name=="liveOdds");
                 var row=FindControl<NumericUpDown>(panel,n=>n.Maximum==8);
                 var col=FindControl<NumericUpDown>(panel,n=>n.Maximum==8&&n!=row);
                 connect.PerformClick();
@@ -297,17 +310,12 @@ class BasicTests {
                 WaitForPanel(()=>FindControl<Label>(panel,l=>l.Text.StartsWith("局势估计 · ")&&
                     (l.Text.EndsWith("子")||l.Text.EndsWith("均势")))!=null && move.Enabled,
                     "live black-turn evaluation is displayed without taking the player's turn",12000);
-                Check(board.Board.Cells==InitialBoard() && FindControl<Label>(panel,l=>l.Text.Contains("暂无已完成 AI 对局"))!=null,
-                    "analysis leaves the opening untouched and empty history displays no sample");
-                Check(live.Enabled && !live.Checked,"live win rates are opt-in");
-                live.Checked=true;
+                Check(board.Board.Cells==InitialBoard() && live.Enabled && live.Checked,
+                    "analysis leaves the opening untouched and live odds default on");
                 var opening=board.Board;
                 var odds=SimulatedTransport.Estimate(opening);
                 Check(odds.Total==256 && odds.Black+odds.White+odds.Draw==odds.Total,"simulated outcomes account for every trial");
-                string openingBlack=odds.Percent(odds.Black);
-                WaitForPanel(()=>FindControl<Label>(panel,l=>l.Text.StartsWith("模拟胜率 · 256 局") &&
-                    l.Text.Contains("黑胜 "+openingBlack) && l.Text.Contains("白胜 ") && l.Text.Contains("平局 "))!=null,
-                    "AI panel displays three simulated outcome probabilities");
+                WaitForLiveOdds(panel,opening,"AI panel displays three simulated outcome probabilities");
                 move.PerformClick();
                 WaitForPanel(()=>board.Board.ExternalAiTurn && !move.Enabled,"white belongs to Egaroucid");
                 WaitForUi(160);
@@ -326,15 +334,12 @@ class BasicTests {
                 }
                 Check(board.Board.Cells[18]=='2'||board.Board.Cells[20]=='2'||board.Board.Cells[34]=='2',
                     "opening answer uses a valid white coordinate in host orientation");
-                var updated=SimulatedTransport.Estimate(board.Board);
-                string updatedBlack=updated.Percent(updated.Black);
                 Check(SimulatedTransport.RecordedMove(opening,board.Board)==-1,"a gap of two moves has no single recorded landing");
-                WaitForPanel(()=>FindControl<Label>(panel,l=>l.Text.StartsWith("模拟胜率 · 256 局") &&
-                    l.Text.Contains("黑胜 "+updatedBlack) && l.Text.Contains("白胜 "+updated.Percent(updated.White)))!=null,
-                    "the odds refresh for the new confirmed position");
+                WaitForLiveOdds(panel,board.Board,"the odds refresh for the new confirmed position");
                 live.Checked=false;
-                Check(FindControl<Label>(panel,l=>l.Text.Contains("暂无已完成 AI 对局"))!=null,
-                    "switching off live odds restores historical rates");
+                Check(live.Text=="开启实时胜率"&&FindControl<Label>(panel,l=>l.Text=="实时胜率已关闭")!=null &&
+                    FindControl<Label>(panel,l=>l.Text.StartsWith("历史胜率"))==null,
+                    "switching off live odds never substitutes historical rates");
 
                 int fullGameMoves=2;
                 while(board.Board.Status==0 && fullGameMoves<60) {
@@ -362,9 +367,12 @@ class BasicTests {
                     "terminal board has one new piece per confirmed move and stays locked");
                 string outcome=GameArchive.Outcome(board.Board.Black,board.Board.White,true);
                 Check(FindControl<Label>(panel,l=>l.Text==outcome)!=null,"live terminal panel displays the board outcome");
-                Check(FindControl<Label>(panel,l=>l.Text.StartsWith("终局 · "))!=null &&
-                    FindControl<Label>(panel,l=>l.Text.StartsWith("历史胜率 · 1 局") && l.Text.Contains("100%"))!=null,
-                    "terminal board replaces analysis and updates history exactly once");
+                using(var history=new ArchiveWindow(archive)) {
+                    FindControl<ComboBox>(history,c=>c.Items.Contains("AI 对弈")&&c.DropDownStyle==ComboBoxStyle.DropDownList).SelectedItem="AI 对弈";
+                    FindControl<ComboBox>(history,c=>c.Items.Contains("离线模拟")).SelectedItem="离线模拟";
+                    Check(FindControl<Label>(history,l=>l.Text.StartsWith("历史胜率 · 1 局") && l.Text.Contains("100%"))!=null,
+                        "the ranking page still reports the completed game's historic rates");
+                }
                 live.Checked=true;
                 Check(FindControl<Label>(panel,l=>l.Text=="终局 · "+outcome)!=null,
                     "live odds at game end show the confirmed result");
@@ -381,7 +389,7 @@ class BasicTests {
                     "reconnect has an independent fresh manual game");
                 WaitForUi(850);
                 Check(board.Board.Cells==InitialBoard() && board.Board.Turn==1 &&
-                    FindControl<Label>(panel,l=>l.Visible && l.Text.StartsWith("历史胜率 · "))==null,
+                    FindControl<Label>(panel,l=>l.Visible && l.Text.StartsWith("实时胜率"))==null,
                     "no stale AI result or statistics reach the new manual connection");
             }
             int unreadable;

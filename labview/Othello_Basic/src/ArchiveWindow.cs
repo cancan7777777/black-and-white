@@ -107,8 +107,11 @@ namespace Othello.Basic {
                 game.Complete?"开局至终局":"连接期间记录，可能缺少步骤");
             if(step.Value==step.Maximum) frame.Text+=" · "+GameArchive.Outcome(game);
         }
+        IEnumerable<GameRecord> SourceRecords() {
+            return records.Where(record=>record.Simulated==(source.SelectedIndex==1));
+        }
         List<GameRecord> CurrentRank() {
-            return GameArchive.Rank(records.Where(record=>record.Simulated==(source.SelectedIndex==1)),rankModes[mode.SelectedIndex]);
+            return GameArchive.Rank(SourceRecords(),rankModes[mode.SelectedIndex]);
         }
         void RenderRank() {
             if(mode.SelectedIndex<0 || source.SelectedIndex<0) return;
@@ -122,6 +125,13 @@ namespace Othello.Basic {
             }
             standings.EndUpdate(); export.Enabled=rank.Count>0;
             rankSummary.Text=rank.Count==0?"当前筛选下没有有效成绩":"共 "+rank.Count+" 条有效成绩";
+            if(rankModes[mode.SelectedIndex]==GameMode.ExternalAi) {
+                var stats=GameArchive.CountAiMatches(SourceRecords());
+                rankSummary.Text=stats.Total==0?"历史胜率 · 暂无已完成 AI 对局":string.Format(
+                    "历史胜率 · {0} 局    黑胜 {1:0.#%}    白胜 {2:0.#%}    平局 {3:0.#%}",
+                    stats.Total,(decimal)stats.BlackWins/stats.Total,(decimal)stats.WhiteWins/stats.Total,
+                    (decimal)stats.Draws/stats.Total);
+            }
         }
     }
 }

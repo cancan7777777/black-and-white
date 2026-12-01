@@ -121,10 +121,6 @@ namespace Othello.Basic {
         internal static bool IsSettled(GameResult result) {
             return result==GameResult.Board || result==GameResult.Time || result==GameResult.Win || result==GameResult.Over;
         }
-        internal AiMatchStats GetAiMatchStats() {
-            int unreadable;
-            return CountAiMatches(Load(out unreadable));
-        }
         internal static AiMatchStats CountAiMatches(IEnumerable<GameRecord> records) {
             var stats=new AiMatchStats();
             foreach(var record in records) {
