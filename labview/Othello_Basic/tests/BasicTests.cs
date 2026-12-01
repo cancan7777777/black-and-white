@@ -68,6 +68,14 @@ class BasicTests {
             panel.Size=panel.MinimumSize;
             Check(connect.Height >= 40 && move.Height >= 40 && finish.Height >= 40,
                 "primary actions retain large hit areas at the minimum panel size");
+            var undo=FindControl<Button>(panel,b=>b.Text=="悔棋");
+            var members=FindControl<TextBox>(panel,input=>input.Name=="projectMembers");
+            Check(undo.Parent==move.Parent && undo.Left>move.Left && undo.Height>=40,
+                "undo is a large button beside the move action");
+            Check(members!=null && !members.ReadOnly && members.Text=="" && members.Width>=160 &&
+                FindControl<Label>(panel,l=>l.Text.Contains("基于 STM32 与 LabVIEW 的智能黑白棋对弈系统"))!=null,
+                "header shows the project name and leaves a usable blank member field");
+            members.Text="演示成员";
             Check(panel.ClientRectangle.Contains(panel.RectangleToClient(finish.Parent.RectangleToScreen(finish.Bounds))),
                 "exit remains fully visible at the minimum panel size");
             Check(panel.Stopped && !connect.Enabled && !move.Enabled, "controls are disabled until VI calls Start");
@@ -75,7 +83,14 @@ class BasicTests {
             connect.PerformClick();
             WaitForPanel(() => board.Board != null && move.Enabled, "panel connect displays a confirmed simulated board");
             Check(board.Board.Cells == InitialBoard(), "panel renders the initial game state");
-            move.PerformClick();
+            var keyDown=typeof(BoardView).GetMethod("OnKeyDown",System.Reflection.BindingFlags.Instance|
+                System.Reflection.BindingFlags.NonPublic);
+            keyDown.Invoke(board,new object[]{new KeyEventArgs(Keys.Left)});
+            Check(board.Column==2 && FindControl<NumericUpDown>(panel,n=>n.Maximum==8&&n.Value==3)!=null,
+                "left arrow selects the neighboring square");
+            keyDown.Invoke(board,new object[]{new KeyEventArgs(Keys.Right)});
+            Check(board.Column==3 && members.Text=="演示成员","right arrow restores D3 and the header input stays intact");
+            keyDown.Invoke(board,new object[]{new KeyEventArgs(Keys.Enter)});
             WaitForPanel(() => board.Board.Revision == 2, "panel move displays a confirmed change");
             Check(board.Board.Black == 4 && board.Board.White == 1, "panel refresh shows the flipped counts");
             var pause = FindControl<Button>(panel, button => button.Text == "暂停");
@@ -96,9 +111,8 @@ class BasicTests {
             WaitForPanel(()=>board.Board.ComputerTurn && !move.Enabled,"panel waits for the computer after the black move");
             WaitForPanel(()=>board.Board.Turn==1 && board.Board.Black==3 && board.Board.White==3 && move.Enabled,
                 "panel receives the automatic white move without another click");
-            var undo=FindControl<Button>(panel,b=>b.Text=="悔棋");
             Check(undo.Enabled,"the firmware enables the undo button after a confirmed move");
-            undo.PerformClick();
+            keyDown.Invoke(board,new object[]{new KeyEventArgs(Keys.Control|Keys.Z)});
             WaitForPanel(()=>board.Board.Cells==InitialBoard() && board.Board.Turn==1 && !undo.Enabled,
                 "challenge undo restores the player turn and removes the computer reply");
             finish.PerformClick();
