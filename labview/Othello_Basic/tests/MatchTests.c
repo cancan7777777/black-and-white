@@ -304,9 +304,17 @@ static void test_stage_scoring(void)
         m.total==0u && m.total_half_point==0u, "entering challenge again clears points and returns to stage one");
     m.edited=1u;
     forced_finish(&m,OT_BLACK);
-    check(ot_match_score_half(&m)==0u && m.total==0u,"an edited stage scores no points");
-    check(ot_match_control(&m,OT_START,0u,0u) && m.stage==1u,"an edited stage can be replayed");
+    check(ot_match_score_half(&m)==3u && m.total==1u && m.total_half_point==1u,
+          "an edited stage contributes its normal score");
+    check(ot_match_control(&m,OT_START,0u,0u) && m.stage==2u,"an edited stage advances normally");
+    m.stage=4u;
+    m.total=182u;
+    m.total_half_point=0u;
+    m.edited=1u;
+    forced_finish(&m,OT_BLACK);
+    check(m.total==188u && m.result==OT_RESULT_WIN,"an edited fourth stage can trigger WIN");
 
+    check(ot_match_control(&m,OT_SET_MODE,OT_CHALLENGE,180u),"reset for below threshold");
     m.total=186u;
     forced_finish(&m,OT_BLACK);
     check(m.total==187u && m.total_half_point==1u && m.result==OT_RESULT_BOARD,"187.5 does not win");
@@ -418,14 +426,37 @@ int main(void)
     check(ot_match_control(&m,OT_PAUSE,0u,0u) && !ot_match_tick(&m,900u) &&
           ot_match_control(&m,OT_RESUME,0u,0u),"pause leaves both clocks frozen");
     check(ot_match_control(&m,OT_TOGGLE_EDIT,0u,0u) && !ot_match_tick(&m,1200u) &&
-          ot_match_control(&m,OT_TOGGLE_EDIT,0u,0u),"editing leaves both clocks frozen");
-    check(m.remaining_ms[0]==700u && m.remaining_ms[1]==850u,"neither clock moves during pause or edit");
-    check(!ot_match_tick(&m,2049u) && m.remaining_ms[1]==1u,"white can still play one ms before its deadline");
-    check(ot_match_tick(&m,2100u) && m.result==OT_RESULT_TIME && m.remaining_ms[0]==700u &&
+          ot_match_control(&m,OT_TOGGLE_EDIT,0u,0u),"the edit overlay returns to running");
+    check(m.remaining_ms[0]==700u && m.remaining_ms[1]==550u,"a running white clock continues during edit mode");
+    check(!ot_match_tick(&m,1749u) && m.remaining_ms[1]==1u,"white can still play one ms before its deadline");
+    check(ot_match_tick(&m,1800u) && m.result==OT_RESULT_TIME && m.remaining_ms[0]==700u &&
           m.remaining_ms[1]==0u && m.elapsed_ms==1300u && m.total==4u,"only white runs out and an overshoot is not counted");
     check(ot_match_control(&m,OT_START,0u,0u) && m.remaining_ms[0]==1000u && m.remaining_ms[1]==1000u,
           "new round resets both sides");
     test_stage_scoring();
+    ot_match_init(&m);
+    check(ot_match_control(&m,OT_SET_MODE,OT_TIMED,1u),"start timing for undo test");
+    (void)ot_match_tick(&m,0u);
+    (void)ot_match_tick(&m,100u);
+    check(ot_match_move(&m,2u,3u),"timed black D3");
+    (void)ot_match_tick(&m,200u);
+    check(ot_match_can_undo(&m) && ot_match_control(&m,OT_UNDO,0u,0u) &&
+          m.game.turn==OT_BLACK && m.game.black==2u && m.game.white==2u &&
+          m.board_action==OT_ACTION_UNDO && m.remaining_ms[0]==900u && m.remaining_ms[1]==900u,
+          "undo restores the board and turn without refunding either clock");
+    check(!ot_match_control(&m,OT_UNDO,0u,0u),"undo cannot cross the opening");
+    check(ot_match_control(&m,OT_PAUSE,0u,0u) && ot_match_control(&m,OT_TOGGLE_EDIT,0u,0u) &&
+          ot_match_edit(&m,2u,3u,OT_WHITE) && m.board_action==OT_ACTION_EDIT &&
+          m.edit_cell==19u && m.edit_before==OT_EMPTY && m.edit_after==OT_WHITE,"edit records its exact change");
+    (void)ot_match_tick(&m,2000u);
+    check(m.phase==OT_EDITING && m.remaining_ms[0]==900u &&
+          ot_match_control(&m,OT_UNDO,0u,0u) && m.game.board[19]==OT_EMPTY &&
+          m.phase==OT_EDITING && m.edited,"editing a paused game stays paused and the edit can be undone");
+    check(ot_match_control(&m,OT_SET_MODE,OT_CHALLENGE,180u) && ot_match_move(&m,2u,3u) &&
+          ot_match_tick(&m,2000u+OT_COMPUTER_DELAY_MS),"board computer replies to D3");
+    check(ot_match_control(&m,OT_UNDO,0u,0u) && m.game.turn==OT_BLACK &&
+          m.game.black==2u && m.game.white==2u && !ot_match_can_undo(&m),
+          "one undo in challenge removes the player's move and the computer reply");
     exercise_standby();
     test_welcome_animation();
     exercise_hardware_path();

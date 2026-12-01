@@ -1,4 +1,4 @@
-LIBRARY OthelloSimulatorV4
+LIBRARY OthelloSimulatorV5
 EXPORTS
     sim_create
     sim_destroy

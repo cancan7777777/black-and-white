@@ -2,9 +2,10 @@
 #define OT_PROTOCOL_H
 #include "ot_match.h"
 #include <stddef.h>
-#define OT_LINE_MAX 192u
+#define OT_LINE_MAX 224u
 typedef enum { OT_FORMAT_BASIC, OT_FORMAT_ADVANCED, OT_FORMAT_COMPUTER, OT_FORMAT_STAGES,
-               OT_FORMAT_KEYBOARD_AI, OT_FORMAT_EXTERNAL_AI, OT_FORMAT_CLOCKS, OT_FORMAT_STANDBY } OtStateFormat;
+               OT_FORMAT_KEYBOARD_AI, OT_FORMAT_EXTERNAL_AI, OT_FORMAT_CLOCKS, OT_FORMAT_STANDBY,
+               OT_FORMAT_ACTIONS } OtStateFormat;
 /* Input whole LF-terminated or LF-stripped line. Output buffer >= OT_LINE_MAX. */
 uint16_t ot_crc(const char *s,size_t n);
 int ot_state(const OtGame *g,uint32_t seq,char *out,size_t cap);

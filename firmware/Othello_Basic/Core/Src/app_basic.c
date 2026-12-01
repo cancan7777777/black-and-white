@@ -96,6 +96,7 @@ void AppBasic_HandleKey(uint8_t key)
     if (app.notifying || (app.match.standby && key != 4u)) return;
     switch (key) {
     case 4u: ot_match_set_standby(&app.match, (uint8_t)!app.match.standby); break;
+    case 2u: (void)ot_match_control(&app.match, OT_UNDO, 0u, 0u); break;
     case 10u: if (app.row) --app.row; break;
     case 12u: if (app.row < 7u) ++app.row; break;
     case 15u: if (app.col) --app.col; break;

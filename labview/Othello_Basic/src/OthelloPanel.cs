@@ -99,6 +99,7 @@ namespace Othello.Basic {
         readonly Button startGame=new Button(),pauseGame=new Button(),resumeGame=new Button(),endGame=new Button();
         readonly Button restartGame=new Button(),applyMode=new Button(),toggleEdit=new Button(),editCell=new Button(),history=new Button();
         readonly Button aiSettings=new Button();
+        readonly Button undo=new Button();
         readonly ComboBox gameMode=new ComboBox(),piece=new ComboBox();
         readonly NumericUpDown limit=new NumericUpDown { Minimum=1,Maximum=3600,Value=180 };
         readonly NumericUpDown row=new NumericUpDown(),col=new NumericUpDown();
@@ -323,7 +324,7 @@ namespace Othello.Basic {
             return sidebar;
         }
         Control BuildGameControls() {
-            var actions=Grid(9,0);
+            var actions=Grid(10,0);
             actions.BackColor=Color.White;
             actions.Padding=new Padding(8,2,8,2);
             actions.Margin=new Padding(0,0,0,8);
@@ -332,6 +333,7 @@ namespace Othello.Basic {
             Button(resumeGame,"继续",delegate { Command(GameControl.Resume); });
             Button(endGame,"结束对局",delegate { Command(GameControl.End); });
             Button(restartGame,"重开本局",delegate { Command(GameControl.Restart); });
+            Button(undo,"悔棋",delegate { Command(GameControl.Undo); });
             Button(toggleEdit,"开启编辑",delegate { Command(GameControl.Edit); });
             Button(history,"回放与排行",delegate { Safe(delegate { using(var window=new ArchiveWindow(archive,ReadEgaroucidPath)) window.ShowDialog(this); }); });
             Button(aiSettings,"AI 设置",delegate { Safe(SelectEgaroucid); });
@@ -342,7 +344,7 @@ namespace Othello.Basic {
                 liveOdds.Text=liveOdds.Checked?"关闭实时胜率":"开启实时胜率";
                 Render(); TickLiveOdds();
             };
-            actions.Controls.AddRange(new Control[]{startGame,pauseGame,resumeGame,endGame,restartGame,toggleEdit,history,aiSettings,liveOdds});
+            actions.Controls.AddRange(new Control[]{startGame,pauseGame,resumeGame,endGame,restartGame,undo,toggleEdit,history,aiSettings,liveOdds});
             return actions;
         }
         void UpdateModeInput() {
@@ -623,6 +625,7 @@ namespace Othello.Basic {
             endGame.Enabled=ready&&match.Phase!=GamePhase.Finished;
             toggleEdit.Enabled=endGame.Enabled&&!legacyTimed;
             restartGame.Enabled=ready&&!legacyTimed;
+            undo.Enabled=ready&&!legacyTimed&&match.CanUndo;
             applyMode.Enabled=gameMode.Enabled=limit.Enabled=ready;
             editCell.Enabled=piece.Enabled=ready&&!legacyTimed&&match.Phase==GamePhase.Editing;
             toggleEdit.Text=match!=null&&match.Phase==GamePhase.Editing?"退出编辑":"开启编辑";

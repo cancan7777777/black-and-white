@@ -15,6 +15,14 @@ namespace Othello.Basic {
         public int Status { get; set; }
         public int Black { get; set; }
         public int White { get; set; }
+        [System.ComponentModel.DefaultValue(BoardAction.None)]
+        public BoardAction Action { get; set; }
+        [System.ComponentModel.DefaultValue(0)]
+        public int EditSquare { get; set; }
+        [System.ComponentModel.DefaultValue(0)]
+        public int EditBefore { get; set; }
+        [System.ComponentModel.DefaultValue(0)]
+        public int EditAfter { get; set; }
         public BoardState ToBoard() { return new BoardState(0,Revision,Turn,Status,Black,White,Cells); }
     }
 
@@ -68,7 +76,8 @@ namespace Othello.Basic {
             if(lastRevision!=state.Revision) {
                 if(lastRevision!=0 && state.Revision!=lastRevision+1) current.Complete=false;
                 current.Frames.Add(new ReplayFrame { Cells=state.Cells, Revision=state.Revision,
-                    Turn=state.Turn, Status=state.Status, Black=state.Black, White=state.White });
+                    Turn=state.Turn, Status=state.Status, Black=state.Black, White=state.White,
+                    Action=match.Action, EditSquare=match.EditSquare, EditBefore=match.EditBefore, EditAfter=match.EditAfter });
                 lastRevision=state.Revision;
             }
             if(match.Phase!=GamePhase.Finished || settledRound==match.Round) return false;

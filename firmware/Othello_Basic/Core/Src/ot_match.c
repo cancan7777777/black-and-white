@@ -15,6 +15,8 @@ static void new_round(OtMatch *m)
     m->phase = m->before_edit = OT_RUNNING;
     m->result = OT_RESULT_NONE;
     m->edited = 0u;
+    m->undo_head = m->undo_count = 0u;
+    m->board_action = OT_ACTION_NONE;
     m->computer_wait_ms = 0u;
     m->elapsed_ms = 0u;
     m->remaining_ms[0] = m->remaining_ms[1] = m->mode == OT_TIMED ? (uint32_t)m->limit_seconds * 1000u : 0u;
@@ -44,7 +46,7 @@ static void clear_scores(OtMatch *m)
 unsigned ot_match_score_half(const OtMatch *m)
 {
     unsigned multiplier = m->mode == OT_CHALLENGE ? m->stage : 2u;
-    if (m->phase == OT_FINISHED && (m->edited || m->result == OT_RESULT_EXIT)) return 0u;
+    if (m->phase == OT_FINISHED && m->result == OT_RESULT_EXIT) return 0u;
     return m->game.black * multiplier;
 }
 
@@ -55,7 +57,7 @@ static void finish(OtMatch *m, OtResult reason)
     m->result = reason;
     m->game.status = OT_OVER;
     m->game.turn = 0u;
-    if (reason == OT_RESULT_EXIT || m->edited) return;
+    if (reason == OT_RESULT_EXIT) return;
 
     score_half = m->total_half_point + ot_match_score_half(m);
     if (m->total <= UINT32_MAX - score_half / 2u) {
@@ -90,6 +92,7 @@ void ot_match_set_standby(OtMatch *m, uint8_t standby)
 {
     if (m->standby == standby) return;
     m->standby = standby;
+    m->board_action = OT_ACTION_NONE;
     if (standby) {
         if (m->phase != OT_FINISHED) finish(m, OT_RESULT_EXIT);
         m->game.revision = next_revision(m->game.revision);
@@ -110,9 +113,61 @@ uint8_t ot_match_external_turn(const OtMatch *m)
     return (uint8_t)(m->mode == OT_EXTERNAL_AI && m->phase == OT_RUNNING && m->game.turn == OT_WHITE);
 }
 
+static void remember_board(OtMatch *m, const OtGame *game, uint8_t was_edit)
+{
+    m->undo[m->undo_head].game = *game;
+    m->undo[m->undo_head].was_edit = was_edit;
+    m->undo_head = (uint8_t)((m->undo_head + 1u) % OT_UNDO_CAPACITY);
+    if (m->undo_count < OT_UNDO_CAPACITY) ++m->undo_count;
+}
+
+uint8_t ot_match_can_undo(const OtMatch *m)
+{
+    return (uint8_t)(!m->standby && m->phase != OT_FINISHED && m->undo_count != 0u);
+}
+
+static unsigned previous_board(unsigned index)
+{
+    return (index + OT_UNDO_CAPACITY - 1u) % OT_UNDO_CAPACITY;
+}
+
+static uint8_t undo_board(OtMatch *m)
+{
+    unsigned index, count = 1u;
+    uint32_t revision = m->game.revision;
+    uint8_t computer = (uint8_t)(m->mode == OT_CHALLENGE || m->mode == OT_EXTERNAL_AI);
+    const OtUndoPosition *last;
+    if (!ot_match_can_undo(m)) return 0u;
+    index = previous_board(m->undo_head);
+    last = &m->undo[index];
+    if (computer && !last->was_edit && last->game.turn == OT_WHITE && m->undo_count >= 2u) {
+        unsigned previous = previous_board(index);
+        const OtUndoPosition *entry = &m->undo[previous];
+        if (!entry->was_edit && entry->game.turn == OT_BLACK) {
+            index = previous;
+            count = 2u;
+        }
+    }
+    m->game = m->undo[index].game;
+    m->game.revision = next_revision(revision);
+    m->undo_head = (uint8_t)index;
+    m->undo_count = (uint8_t)(m->undo_count - count);
+    m->board_action = OT_ACTION_UNDO;
+    m->computer_wait_ms = OT_COMPUTER_DELAY_MS;
+    /* A white turn restored without its preceding black move must wait for resume. */
+    if (computer && m->game.turn == OT_WHITE) {
+        if (m->phase == OT_RUNNING) m->phase = OT_PAUSED;
+        if (m->phase == OT_EDITING) m->before_edit = OT_PAUSED;
+    }
+    return 1u;
+}
+
 static uint8_t apply_move(OtMatch *m, uint8_t row, uint8_t col)
 {
+    OtGame before = m->game;
     if (!ot_move(&m->game, row, col)) return 0u;
+    remember_board(m, &before, 0u);
+    m->board_action = OT_ACTION_NONE;
     if (m->game.revision == 0u) m->game.revision = 1u;
     if (m->game.status == OT_OVER) finish(m, OT_RESULT_BOARD);
     m->computer_wait_ms = ot_match_computer_turn(m) ? OT_COMPUTER_DELAY_MS : 0u;
@@ -268,12 +323,13 @@ uint8_t ot_match_tick(OtMatch *m, uint32_t now)
     uint32_t delta = m->clock_seen ? now - m->clock_ms : 0u;
     m->clock_seen = 1u;
     m->clock_ms = now;
-    if (m->phase != OT_RUNNING) return 0u;
+    if (m->phase != OT_RUNNING && !(m->phase == OT_EDITING && m->before_edit == OT_RUNNING)) return 0u;
     if (m->mode == OT_TIMED) {
         uint32_t *remaining = &m->remaining_ms[m->game.turn == OT_WHITE ? 1u : 0u];
         if (delta >= *remaining) {
             m->elapsed_ms += *remaining;
             *remaining = 0u;
+            m->board_action = OT_ACTION_NONE;
             m->game.revision = next_revision(m->game.revision);
             finish(m, OT_RESULT_TIME);
             return 1u;
@@ -305,6 +361,8 @@ uint8_t ot_match_control(OtMatch *m, OtControl action, uint32_t value, uint32_t 
 {
     if (m->standby) return 0u;
     switch (action) {
+    case OT_UNDO:
+        return undo_board(m);
     case OT_START:
     case OT_RESTART:
         if (action == OT_START && m->phase != OT_FINISHED) return 0u;
@@ -312,7 +370,7 @@ uint8_t ot_match_control(OtMatch *m, OtControl action, uint32_t value, uint32_t 
             m->mode = ot_match_active_mode(m);
             if (m->result == OT_RESULT_WIN || m->result == OT_RESULT_OVER || m->result == OT_RESULT_EXIT)
                 clear_scores(m);
-            else if (m->mode == OT_CHALLENGE && !m->edited)
+            else if (m->mode == OT_CHALLENGE)
                 ++m->stage;
         }
         new_round(m);
@@ -351,6 +409,7 @@ uint8_t ot_match_control(OtMatch *m, OtControl action, uint32_t value, uint32_t 
     default:
         return 0u;
     }
+    m->board_action = OT_ACTION_NONE;
     m->game.revision = next_revision(m->game.revision);
     return 1u;
 }
@@ -361,6 +420,11 @@ uint8_t ot_match_edit(OtMatch *m, uint8_t row, uint8_t col, uint8_t piece)
     if (m->phase != OT_EDITING || row >= 8u || col >= 8u || piece > OT_WHITE) return 0u;
     cell = &m->game.board[row * 8u + col];
     if (*cell == piece) return 1u;
+    remember_board(m, &m->game, 1u);
+    m->board_action = OT_ACTION_EDIT;
+    m->edit_cell = (uint8_t)(row * 8u + col);
+    m->edit_before = *cell;
+    m->edit_after = piece;
     m->game.black -= *cell == OT_BLACK;
     m->game.white -= *cell == OT_WHITE;
     *cell = piece;
