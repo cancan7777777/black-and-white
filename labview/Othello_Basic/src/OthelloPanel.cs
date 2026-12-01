@@ -133,9 +133,9 @@ namespace Othello.Basic {
         readonly ComboBox mode=new ComboBox(),ports=new ComboBox(),baud=new ComboBox(),bits=new ComboBox(),parity=new ComboBox(),stops=new ComboBox();
         readonly Button connect=new Button(),disconnect=new Button(),refresh=new Button(),move=new Button(),finish=new Button();
         readonly Button startGame=new Button(),pauseGame=new Button(),resumeGame=new Button(),endGame=new Button();
-        readonly Button restartGame=new Button(),applyMode=new Button(),toggleEdit=new Button(),editCell=new Button(),history=new Button();
-        readonly Button aiSettings=new Button();
-        readonly Button openSettings=new Button { Name="openSettings" },returnToMatch=new Button();
+        readonly Button restartGame=new Button(),applyMode=new Button(),toggleEdit=new Button(),editCell=new Button();
+        readonly Button navHome=new Button { Name="navHome" },navMatch=new Button { Name="navMatch" };
+        readonly Button navReplay=new Button { Name="navReplay" },navSettings=new Button { Name="navSettings" };
         readonly Button[] modeEntries=new Button[4];
         readonly Button undo=new Button();
         readonly ComboBox gameMode=new ComboBox(),piece=new ComboBox();
@@ -159,7 +159,8 @@ namespace Othello.Basic {
         readonly NumericUpDown preferredLevel=new NumericUpDown { Name="preferredLevel",Minimum=0,Maximum=60,Value=5 };
         readonly NumericUpDown preferredSeconds=new NumericUpDown { Name="preferredSeconds",Minimum=1,Maximum=3600,Value=180 };
         readonly CheckBox preferredOdds=new CheckBox { Text="在 AI 对弈中显示实时胜率",Dock=DockStyle.Fill };
-        Control menuPage,matchPage,settingsPage,settingsReturn;
+        Control menuPage,matchPage,settingsPage,settingsReturn,currentPage;
+        readonly Panel archivePage=new Panel { Name="archivePage",Dock=DockStyle.Fill,Margin=Padding.Empty };
         readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
         volatile bool stopped=true;
         bool connecting,active;
@@ -190,7 +191,7 @@ namespace Othello.Basic {
             timer.Interval=100;timer.Tick+=delegate { session.Tick(); TickEgaroucid(); TickLiveOdds(); };
             Render();
         }
-        static Label Label(string text) {
+        internal static Label Label(string text) {
             return new Label { Text=text,Dock=DockStyle.Fill,ForeColor=Muted,TextAlign=ContentAlignment.MiddleLeft };
         }
         static void Combo(ComboBox box,string[] values,int selected) {
@@ -211,14 +212,21 @@ namespace Othello.Basic {
             applyColors();
             button.EnabledChanged+=delegate { applyColors(); };
         }
-        static void Button(Button button,string text,EventHandler handler,bool primary=false) {
+        internal static void HighlightNavigation(Button button,bool selected) {
+            bool accent=selected&&button.Enabled;
+            button.BackColor=accent?Color.FromArgb(196,226,213):button.Enabled?Tint:Color.FromArgb(239,242,240);
+            button.ForeColor=button.Enabled?Ink:Muted;
+            button.FlatAppearance.BorderColor=accent?Color.FromArgb(51,119,93):Color.FromArgb(193,209,202);
+            button.AccessibleDescription=selected?"当前页面":"";
+        }
+        internal static void Button(Button button,string text,EventHandler handler,bool primary=false) {
             button.Text=text;
             button.Dock=DockStyle.Fill;
             button.Margin=new Padding(3,2,3,2);
             StyleButton(button,primary);
             button.Click+=handler;
         }
-        static TableLayoutPanel Grid(int columns,params int[] heights) {
+        internal static TableLayoutPanel Grid(int columns,params int[] heights) {
             var grid=new TableLayoutPanel { Dock=DockStyle.Fill,Margin=Padding.Empty,
                 ColumnCount=columns,RowCount=heights.Length };
             for(int c=0;c<columns;c++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/columns));
@@ -237,7 +245,7 @@ namespace Othello.Basic {
             grid.Controls.Add(input,column,1);
         }
         void Build() {
-            var layout=Grid(1,68,76,0);
+            var layout=Grid(1,68,76,45,0);
             layout.Padding=new Padding(12);
             Controls.Add(layout);
 
@@ -272,18 +280,35 @@ namespace Othello.Basic {
             layout.Controls.Add(title,0,0);
 
             layout.Controls.Add(BuildConnectionControls(),0,1);
+            layout.Controls.Add(BuildNavigation(),0,2);
             var workspace=new Panel { Dock=DockStyle.Fill,Margin=Padding.Empty };
-            layout.Controls.Add(workspace,0,2);
+            layout.Controls.Add(workspace,0,3);
             menuPage=BuildMenu();
             matchPage=BuildMatchPage();
             settingsPage=BuildSettingsPage();
             workspace.Controls.Add(menuPage);
             workspace.Controls.Add(matchPage);
             workspace.Controls.Add(settingsPage);
+            workspace.Controls.Add(archivePage);
             ShowPage(menuPage);
         }
+        Control BuildNavigation() {
+            var navigation=Grid(4,0);
+            navigation.Margin=new Padding(0,0,0,6);
+            Button(navHome,"主菜单",delegate { ShowPage(menuPage); });
+            Button(navMatch,"当前对局",delegate {
+                if(currentPage==matchPage) return;
+                modeSelectionPending=false;
+                ShowPage(matchPage);
+                Render();
+            });
+            Button(navReplay,"回放与排行",delegate { Safe(OpenArchive); });
+            Button(navSettings,"设置",delegate { Safe(OpenSettings); });
+            navigation.Controls.AddRange(new Control[]{navHome,navMatch,navReplay,navSettings});
+            return navigation;
+        }
         Control BuildMatchPage() {
-            var page=Grid(1,56,0);
+            var page=Grid(1,48,0);
             page.Name="matchPage";
             page.Controls.Add(BuildGameControls(),0,0);
             var body=Grid(2,0);
@@ -314,7 +339,7 @@ namespace Othello.Basic {
             return page;
         }
         Control BuildMenu() {
-            var page=Grid(1,60,0,52);
+            var page=Grid(1,54,0);
             page.Name="menuPage";
             page.Padding=new Padding(12,0,12,8);
             var heading=Label("选择对弈模式");
@@ -330,7 +355,7 @@ namespace Othello.Basic {
                 card.BackColor=Color.White;
                 var entry=new Button { Name="enterMode"+i,Font=new Font(Font.FontFamily,16,FontStyle.Bold) };
                 modeEntries[i]=entry;
-                Button(entry,ModeTitles[i],delegate { EnterMode(choice); },i==EgaroucidModeIndex);
+                Button(entry,ModeTitles[i],delegate { EnterMode(choice); });
                 var description=Label(ModeDetails[i]);
                 description.Padding=new Padding(6,0,0,0);
                 description.Cursor=Cursors.Hand;
@@ -340,15 +365,6 @@ namespace Othello.Basic {
                 modes.Controls.Add(card,i%2,i/2);
             }
             page.Controls.Add(modes,0,1);
-            var actions=Grid(4,0);
-            Button(openSettings,"设置",delegate { Safe(OpenSettings); });
-            Button(returnToMatch,"返回当前棋局",delegate { modeSelectionPending=false;ShowPage(matchPage);Render(); });
-            var records=new Button();
-            Button(records,"查看回放与排行",delegate { ShowArchive(); });
-            actions.Controls.Add(returnToMatch,0,0);
-            actions.Controls.Add(openSettings,1,0);
-            actions.Controls.Add(records,2,0);
-            page.Controls.Add(actions,0,2);
             return page;
         }
         Control BuildSettingsPage() {
@@ -392,18 +408,27 @@ namespace Othello.Basic {
             settings.Controls.Add(clocks,1,0);
             page.Controls.Add(settings,0,1);
             var actions=Grid(4,0);
-            var back=new Button();var apply=new Button();
-            Button(back,"返回",delegate { ShowPage(settingsReturn); });
+            var apply=new Button();
             Button(apply,"应用设置",delegate { Safe(ApplySettings); },true);
-            actions.Controls.Add(back,0,0);actions.Controls.Add(apply,1,0);
+            actions.Controls.Add(apply,3,0);
             page.Controls.Add(actions,0,2);
             return page;
         }
         void ShowPage(Control page) {
+            currentPage=page;
             menuPage.Visible=page==menuPage;
             matchPage.Visible=page==matchPage;
             settingsPage.Visible=page==settingsPage;
+            archivePage.Visible=page==archivePage;
             page.BringToFront();
+            UpdateNavigation();
+        }
+        void UpdateNavigation() {
+            navMatch.Enabled=navReplay.Enabled=navSettings.Enabled=active;
+            HighlightNavigation(navHome,currentPage==menuPage);
+            HighlightNavigation(navMatch,currentPage==matchPage);
+            HighlightNavigation(navReplay,currentPage==archivePage);
+            HighlightNavigation(navSettings,currentPage==settingsPage);
         }
         void EnterMode(int choice) {
             modeSelectionPending=true;
@@ -412,15 +437,20 @@ namespace Othello.Basic {
             if(!session.Connected && !connecting && mode.SelectedIndex==0) OnConnect(this,EventArgs.Empty);
             else Render();
         }
-        void ShowArchive() {
-            Safe(delegate { using(var window=new ArchiveWindow(archive,ReadEgaroucidPath)) window.ShowDialog(this); });
+        void OpenArchive() {
+            if(currentPage==archivePage) return;
+            var view=new ArchiveView(archive,ReadEgaroucidPath) { Dock=DockStyle.Fill };
+            if(archivePage.Controls.Count>0) archivePage.Controls[0].Dispose();
+            archivePage.Controls.Add(view);
+            ShowPage(archivePage);
         }
         void OpenSettings() {
+            if(currentPage==settingsPage) return;
             preferredLevel.Value=selectingAiLevel?limit.Value:savedLevel;
             preferredSeconds.Value=selectingAiLevel?savedSeconds:limit.Value;
             preferredOdds.Checked=liveOdds.Checked;
             RefreshEngineName();
-            settingsReturn=matchPage.Visible?matchPage:menuPage;
+            settingsReturn=currentPage;
             ShowPage(settingsPage);
         }
         void RefreshEngineName() {
@@ -469,9 +499,9 @@ namespace Othello.Basic {
             return serial;
         }
         Control BuildSidebar() {
-            var sidebar=Grid(1,31,36,49,52,39,49,44,23,0,44);
+            var sidebar=Grid(1,26,32,49,46,31,49,39,19,0,44);
             sidebar.RowStyles[2]=scoreRow;
-            sidebar.Padding=new Padding(12,9,12,8);
+            sidebar.Padding=new Padding(12,5,12,4);
             sidebar.BackColor=Color.White;
             turn.Dock=DockStyle.Fill;
             turn.TextAlign=ContentAlignment.MiddleLeft;
@@ -544,7 +574,7 @@ namespace Othello.Basic {
             editTools.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,74);
             Button(toggleEdit,"开启编辑",delegate { Command(GameControl.Edit); });
             Combo(piece,new[]{"空格","黑棋","白棋"},1);
-            piece.Dock=DockStyle.Fill;piece.Margin=new Padding(4,10,4,0);
+            piece.Dock=DockStyle.Fill;piece.Margin=new Padding(4,7,4,0);
             Button(editCell,"编辑选中格",delegate { Safe(delegate { session.Edit((int)row.Value-1,(int)col.Value-1,piece.SelectedIndex); }); });
             editTools.Controls.Add(toggleEdit,0,0);editTools.Controls.Add(piece,1,0);
             editTools.Controls.Add(editCell,2,0);sidebar.Controls.Add(editTools,0,6);
@@ -561,25 +591,15 @@ namespace Othello.Basic {
             return sidebar;
         }
         Control BuildGameControls() {
-            var actions=Grid(2,0);
-            actions.ColumnStyles[0].Width=60;actions.ColumnStyles[1].Width=40;
-            actions.Margin=new Padding(0,0,0,8);
-            var matchActions=Grid(6,0);
-            matchActions.BackColor=Color.White;
-            matchActions.Margin=new Padding(0,0,8,0);
-            matchActions.Padding=new Padding(6,2,6,2);
-            var utilities=Grid(3,0);
-            utilities.BackColor=Color.White;
-            utilities.Padding=new Padding(6,2,6,2);
+            var actions=Grid(6,0);
+            actions.BackColor=Color.White;
+            actions.Margin=new Padding(0,0,0,6);
+            actions.Padding=new Padding(3,0,3,0);
             Button(startGame,"开始",delegate { Command(GameControl.Start); });
             Button(pauseGame,"暂停",delegate { Command(GameControl.Pause); });
             Button(resumeGame,"继续",delegate { Command(GameControl.Resume); });
             Button(endGame,"结束对局",delegate { Command(GameControl.End); });
             Button(restartGame,"重开本局",delegate { Command(GameControl.Restart); });
-            var home=new Button();
-            Button(home,"主菜单",delegate { ShowPage(menuPage);Render(); });
-            Button(history,"回放与排行",delegate { ShowArchive(); });
-            Button(aiSettings,"设置",delegate { Safe(OpenSettings); });
             liveOdds.FlatAppearance.BorderColor=Color.FromArgb(193,209,202);
             liveOdds.FlatAppearance.CheckedBackColor=Color.FromArgb(196,226,213);
             liveOdds.BackColor=Tint;
@@ -587,9 +607,7 @@ namespace Othello.Basic {
                 liveOdds.Text=liveOdds.Checked?"关闭实时胜率":"开启实时胜率";
                 Render(); TickLiveOdds();
             };
-            matchActions.Controls.AddRange(new Control[]{home,startGame,pauseGame,resumeGame,restartGame,endGame});
-            utilities.Controls.AddRange(new Control[]{history,aiSettings,liveOdds});
-            actions.Controls.Add(matchActions,0,0);actions.Controls.Add(utilities,1,0);
+            actions.Controls.AddRange(new Control[]{startGame,pauseGame,resumeGame,restartGame,endGame,liveOdds});
             return actions;
         }
         void UpdateModeInput() {
@@ -883,11 +901,9 @@ namespace Othello.Basic {
             bool egaroucidTurn=EgaroucidTurn(state);
             move.Enabled=active&&synced&&!session.Waiting&&!legacyTimed&&state.Status==0&&!state.ComputerTurn&&!egaroucidTurn&&
                 (match==null||match.Phase==GamePhase.Running);
-            finish.Enabled=active;history.Enabled=active;aiSettings.Enabled=active;
+            finish.Enabled=active;
             foreach(var entry in modeEntries) entry.Enabled=active;
-            openSettings.Enabled=active;
-            returnToMatch.Enabled=active&&connected;
-            aiSettings.Text=pageMode==EgaroucidModeIndex?"AI 设置":"设置";
+            if(navReplay.Enabled!=active) UpdateNavigation();
             liveOdds.Enabled=active&&aiMode;
             liveOdds.Visible=pageMode==EgaroucidModeIndex||aiMode;
             bool ready=active&&synced&&!session.Waiting&&match!=null&&!state.Standby;

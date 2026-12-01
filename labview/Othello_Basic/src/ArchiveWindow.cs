@@ -5,50 +5,80 @@ using System.Linq;
 using System.Windows.Forms;
 
 namespace Othello.Basic {
-    sealed class ArchiveWindow : Form {
+    sealed class ArchiveView : UserControl {
         readonly BoardView board=new BoardView { Dock=DockStyle.Fill, Enabled=false };
-        readonly ComboBox games=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Dock=DockStyle.Fill };
-        readonly TrackBar step=new TrackBar { Dock=DockStyle.Fill, TickStyle=TickStyle.None };
-        readonly Label frame=new Label { AutoSize=true, Dock=DockStyle.Fill };
-        readonly Button previous=new Button { Text="上一步", Dock=DockStyle.Fill, Margin=new Padding(3,0,3,6) };
-        readonly Button next=new Button { Text="下一步", Dock=DockStyle.Fill, Margin=new Padding(3,0,3,6) };
-        readonly Button analyze=new Button { Text="分析对局", Dock=DockStyle.Fill, Margin=new Padding(3,0,3,6), Enabled=false };
+        readonly ComboBox games=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Dock=DockStyle.Fill, AccessibleName="已保存棋局" };
+        readonly TrackBar step=new TrackBar { Dock=DockStyle.Fill, TickStyle=TickStyle.None, AccessibleName="回放进度" };
+        readonly Label frame=OthelloPanel.Label("");
+        readonly Button previous=new Button(),next=new Button(),analyze=new Button { Enabled=false };
         readonly List<GameRecord> records;
         readonly GameMode[] rankModes;
-        readonly ComboBox mode=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Width=156 };
+        readonly ComboBox mode=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Dock=DockStyle.Fill, AccessibleName="排行模式" };
         readonly ListView standings=new ListView { Dock=DockStyle.Fill, View=View.Details, FullRowSelect=true };
-        readonly Button export=new Button { Text="导出 CSV", Size=new Size(110,40) };
-        readonly ComboBox source=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Width=110 };
+        readonly Button export=new Button();
+        readonly ComboBox source=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Dock=DockStyle.Fill, AccessibleName="对局来源" };
         readonly Label rankSummary=new Label { Dock=DockStyle.Fill, TextAlign=ContentAlignment.MiddleLeft, Padding=new Padding(8,0,0,0) };
 
-        public ArchiveWindow(GameArchive archive,Func<string> enginePath=null) {
-            Text="棋局回放与排行榜"; StartPosition=FormStartPosition.CenterParent;
-            ClientSize=new Size(770,610); MinimumSize=new Size(600,510);
-            Font=new Font("Microsoft YaHei UI",10);
+        public ArchiveView(GameArchive archive,Func<string> enginePath=null) {
             int unreadable;
             records=archive.Load(out unreadable);
             rankModes=Enum.GetValues(typeof(GameMode)).Cast<GameMode>()
                 .Where(value=>value!=GameMode.Ai||records.Exists(record=>record.Mode==GameMode.Ai)).ToArray();
-            if(unreadable>0) Text+="（跳过 "+unreadable+" 个无法读取的记录）";
-            var tabs=new TabControl { Dock=DockStyle.Fill };
-            var replay=new TabPage("棋局回放"); var ranking=new TabPage("排行榜");
-            tabs.TabPages.Add(replay); tabs.TabPages.Add(ranking); Controls.Add(tabs);
+            var layout=OthelloPanel.Grid(1,44,0);
+            var tabs=OthelloPanel.Grid(3,0);
+            tabs.Margin=new Padding(0,0,0,6);
+            tabs.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,160);
+            tabs.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,160);
+            var body=new Panel { Dock=DockStyle.Fill,Margin=Padding.Empty };
+            var replay=BuildReplay(enginePath);
+            var ranking=BuildRanking();
+            var replayTab=new Button { Name="archiveReplay" };
+            var rankingTab=new Button { Name="archiveRanking" };
+            Action<bool> selectReplay=delegate(bool selected) {
+                replay.Visible=selected;
+                ranking.Visible=!selected;
+                (selected?replay:ranking).BringToFront();
+                OthelloPanel.HighlightNavigation(replayTab,selected);
+                OthelloPanel.HighlightNavigation(rankingTab,!selected);
+            };
+            OthelloPanel.Button(replayTab,"对局回放",delegate { selectReplay(true); });
+            OthelloPanel.Button(rankingTab,"排行榜",delegate { selectReplay(false); });
+            tabs.Controls.Add(replayTab,0,0);
+            tabs.Controls.Add(rankingTab,1,0);
+            if(unreadable>0) tabs.Controls.Add(OthelloPanel.Label("已跳过 "+unreadable+" 个无法读取的记录"),2,0);
+            body.Controls.Add(replay);
+            body.Controls.Add(ranking);
+            layout.Controls.Add(tabs,0,0);
+            layout.Controls.Add(body,0,1);
+            Controls.Add(layout);
+            selectReplay(true);
+        }
 
-            var layout=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=4, Padding=new Padding(9) };
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,50)); layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,36)); layout.RowStyles.Add(new RowStyle(SizeType.Absolute,24));
-            var toolbar=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=4, RowCount=1, Margin=Padding.Empty };
-            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,100));
-            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,108));
-            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,100));
-            toolbar.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            games.Margin=new Padding(0,9,9,0);
-            OthelloPanel.StyleButton(previous);OthelloPanel.StyleButton(next);OthelloPanel.StyleButton(analyze);
-            toolbar.Controls.Add(games,0,0);toolbar.Controls.Add(previous,1,0);toolbar.Controls.Add(next,2,0);
-            toolbar.Controls.Add(analyze,3,0);
-            layout.Controls.Add(toolbar,0,0); layout.Controls.Add(board,0,1); layout.Controls.Add(step,0,2); layout.Controls.Add(frame,0,3);
-            replay.Controls.Add(layout);
+        Control BuildReplay(Func<string> enginePath) {
+            var replay=OthelloPanel.Grid(2,0);
+            replay.Name="archiveReplayPage";
+            replay.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,390);
+            replay.Controls.Add(board,0,0);
+            var details=OthelloPanel.Grid(1,27,32,51,30,44,45,8,45,0);
+            details.BackColor=Color.White;
+            details.Padding=new Padding(14,10,14,10);
+            details.Margin=new Padding(10,0,0,0);
+            details.Controls.Add(OthelloPanel.Label("已保存棋局"),0,0);
+            details.Controls.Add(games,0,1);
+            details.Controls.Add(frame,0,2);
+            details.Controls.Add(OthelloPanel.Label("回放进度"),0,3);
+            details.Controls.Add(step,0,4);
+            var playback=OthelloPanel.Grid(2,0);
+            OthelloPanel.Button(previous,"上一步",delegate { if(step.Value>0) step.Value--; });
+            OthelloPanel.Button(next,"下一步",delegate { if(step.Value<step.Maximum) step.Value++; });
+            OthelloPanel.Button(analyze,"分析对局",delegate {
+                using(var review=new GameAnalysisWindow(records[games.SelectedIndex],enginePath)) review.ShowDialog(this);
+            },true);
+            playback.Controls.Add(previous,0,0);
+            playback.Controls.Add(next,1,0);
+            details.Controls.Add(playback,0,5);
+            details.Controls.Add(analyze,0,7);
+            replay.Controls.Add(details,1,0);
             foreach(GameRecord game in records) games.Items.Add(string.Format("{0:g} · {1} · {2} · {3:0.#} 分 · {4}{5}",
                 game.EndedUtc.ToLocalTime(),GameArchive.ModeName(game.Mode)+(game.Stage>0?" 第 "+game.Stage+" 关":""),
                 game.Simulated?"模拟":"实体",game.Score,GameArchive.Outcome(game),game.Complete?"":" · 部分记录"));
@@ -60,39 +90,45 @@ namespace Othello.Basic {
                 RenderFrame();
             };
             step.ValueChanged+=delegate { RenderFrame(); };
-            previous.Click+=delegate { if(step.Value>0) step.Value--; };
-            next.Click+=delegate { if(games.SelectedIndex>=0 && step.Value<step.Maximum) step.Value++; };
-            analyze.Click+=delegate {
-                using(var review=new GameAnalysisWindow(records[games.SelectedIndex],enginePath)) review.ShowDialog(this);
-            };
             if(games.Items.Count==0) { frame.Text="还没有已保存的棋局"; games.Enabled=step.Enabled=previous.Enabled=next.Enabled=false; }
             else games.SelectedIndex=0;
+            return replay;
+        }
 
-            var filters=new FlowLayoutPanel { Dock=DockStyle.Top, Height=56, Padding=new Padding(5) };
-            mode.Margin=source.Margin=new Padding(3,10,5,0);
-            OthelloPanel.StyleButton(export);
+        Control BuildRanking() {
+            var rankingLayout=OthelloPanel.Grid(1,61,0,34);
+            rankingLayout.Name="archiveRankingPage";
+            rankingLayout.BackColor=Color.White;
+            rankingLayout.Padding=new Padding(12,7,12,5);
+            var filters=OthelloPanel.Grid(4,24,0);
+            filters.Margin=new Padding(0,0,0,6);
+            filters.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,196);
+            filters.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,156);
+            filters.ColumnStyles[3]=new ColumnStyle(SizeType.Absolute,126);
+            filters.Controls.Add(OthelloPanel.Label("对弈模式"),0,0);
+            filters.Controls.Add(OthelloPanel.Label("对局来源"),1,0);
+            mode.Margin=source.Margin=new Padding(3,0,9,0);
             mode.Items.AddRange(rankModes.Select(GameArchive.ModeName).ToArray());
             source.Items.AddRange(new object[]{"实体棋盘","离线模拟"});
-            filters.Controls.Add(mode); filters.Controls.Add(source); filters.Controls.Add(export);
+            filters.Controls.Add(mode,0,1);
+            filters.Controls.Add(source,1,1);
+            filters.Controls.Add(export,3,0);
+            filters.SetRowSpan(export,2);
             standings.Columns.Add("排名",50); standings.Columns.Add("结束时间",185); standings.Columns.Add("本局得分 (分)",106);
             standings.Columns.Add("总分 (分)",88); standings.Columns.Add("用时 (s)",74); standings.Columns.Add("结果",90);
             standings.SizeChanged+=delegate { standings.Columns[1].Width=Math.Max(150,standings.ClientSize.Width-428); };
-            var rankingLayout=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=3 };
-            rankingLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,56));
-            rankingLayout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            rankingLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,32));
             rankingLayout.Controls.Add(filters,0,0);rankingLayout.Controls.Add(standings,0,1);
             rankingLayout.Controls.Add(rankSummary,0,2);
-            ranking.Controls.Add(rankingLayout);
             mode.SelectedIndexChanged+=delegate { RenderRank(); }; source.SelectedIndexChanged+=delegate { RenderRank(); };
-            source.SelectedIndex=0; mode.SelectedIndex=0;
-            export.Click+=delegate {
+            OthelloPanel.Button(export,"导出 CSV",delegate {
                 using(var dialog=new SaveFileDialog { Filter="CSV 文件 (*.csv)|*.csv", FileName="黑白棋排行榜.csv" }) {
                     if(dialog.ShowDialog(this)!=DialogResult.OK) return;
                     try { GameArchive.Export(dialog.FileName,CurrentRank()); }
                     catch(Exception error) { MessageBox.Show(this,error.Message,"导出失败"); }
                 }
-            };
+            },true);
+            source.SelectedIndex=0; mode.SelectedIndex=0;
+            return rankingLayout;
         }
 
         void RenderFrame() {
