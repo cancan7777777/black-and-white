@@ -66,22 +66,29 @@ class BasicTests {
             Check(panel.IsHandleCreated && board != null && connect != null && move != null && finish != null,
                 "embedded control instantiates the board and actions");
             panel.Size=panel.MinimumSize;
-            Check(connect.Height >= 40 && move.Height >= 40 && finish.Height >= 40,
-                "primary actions retain large hit areas at the minimum panel size");
             var undo=FindControl<Button>(panel,b=>b.Text=="悔棋");
             var members=FindControl<TextBox>(panel,input=>input.Name=="projectMembers");
-            Check(undo.Parent==move.Parent && undo.Left>move.Left && undo.Height>=40,
-                "undo is a large button beside the move action");
             Check(members!=null && !members.ReadOnly && members.Text=="" && members.Width>=160 &&
                 FindControl<Label>(panel,l=>l.Text=="智能黑白棋对弈系统")!=null,
                 "header shows the project name and leaves a usable blank member field");
             members.Text="演示成员";
-            Check(panel.ClientRectangle.Contains(panel.RectangleToClient(finish.Parent.RectangleToScreen(finish.Bounds))),
-                "exit remains fully visible at the minimum panel size");
             Check(panel.Stopped && !connect.Enabled && !move.Enabled, "controls are disabled until VI calls Start");
             panel.Start();
-            connect.PerformClick();
+            Check(FindControl<Control>(panel,c=>c.Name=="menuPage").Visible && !board.Visible,"the VI opens the mode menu");
+            FindControl<Button>(panel,b=>b.Name=="openSettings").PerformClick();
+            Check(FindControl<Control>(panel,c=>c.Name=="settingsPage").Visible && !board.Visible,
+                "settings has its own page");
+            FindControl<NumericUpDown>(panel,n=>n.Name=="preferredLevel").Value=14;
+            FindControl<NumericUpDown>(panel,n=>n.Name=="preferredSeconds").Value=45;
+            FindControl<Button>(panel,b=>b.Text=="应用设置").PerformClick();
+            FindControl<Button>(panel,b=>b.Name=="enterMode0").PerformClick();
             WaitForPanel(() => board.Board != null && move.Enabled, "panel connect displays a confirmed simulated board");
+            Check(connect.Height >= 40 && move.Height >= 40 && finish.Height >= 40,
+                "primary actions retain large hit areas at the minimum panel size");
+            Check(undo.Parent==move.Parent && undo.Left>move.Left && undo.Height>=40,
+                "undo is a large button beside the move action");
+            Check(panel.ClientRectangle.Contains(panel.RectangleToClient(finish.Parent.RectangleToScreen(finish.Bounds))),
+                "exit remains fully visible at the minimum panel size");
             Check(board.Board.Cells == InitialBoard(), "panel renders the initial game state");
             var keyDown=typeof(BoardView).GetMethod("OnKeyDown",System.Reflection.BindingFlags.Instance|
                 System.Reflection.BindingFlags.NonPublic);
@@ -100,6 +107,20 @@ class BasicTests {
                 "embedded pause disables moves and offers resume");
             resume.PerformClick();
             WaitForPanel(() => board.Board.Match.Phase == GamePhase.Running && move.Enabled,"embedded resume restores moves");
+            uint lastRevision=board.Board.Revision;
+            var home=FindControl<Button>(panel,b=>b.Text=="主菜单");
+            var pageTitle=FindControl<Label>(panel,l=>l.Name=="pageTitle");
+            home.PerformClick();
+            FindControl<Button>(panel,b=>b.Name=="enterMode2").PerformClick();
+            Check(pageTitle.Text=="双钟计时" && FindControl<NumericUpDown>(panel,n=>n.Visible&&n.Maximum==3600).Value==45 &&
+                board.Board.Revision==lastRevision,"timed page shows its settings and preserves the current match");
+            home.PerformClick();
+            FindControl<Button>(panel,b=>b.Name=="enterMode3").PerformClick();
+            Check(pageTitle.Text=="AI 对弈" && FindControl<NumericUpDown>(panel,n=>n.Visible&&n.Maximum==60).Value==14,
+                "AI page shows the chosen engine level");
+            home.PerformClick();
+            FindControl<Button>(panel,b=>b.Text=="返回当前棋局").PerformClick();
+            Check(pageTitle.Text=="普通对弈" && board.Board.Revision==lastRevision,"return to match restores the confirmed mode");
             var modes=FindControl<ComboBox>(panel, control=>control.Items.Contains("闯关"));
             var apply=FindControl<Button>(panel, button=>button.Text=="设定模式");
             Check(modes.Items.Count==4 && modes.Items.Contains("AI 对弈"),

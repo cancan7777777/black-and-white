@@ -120,6 +120,9 @@ namespace Othello.Basic {
             }
         }
         const int EgaroucidModeIndex=3;
+        static readonly string[] ModeTitles={"普通对弈","闯关模式","双钟计时","AI 对弈"};
+        static readonly string[] ModeDetails={"本地双人，黑白轮流下棋","玩家执黑，累计得分通过四关",
+            "每方独立计时，超时判负","玩家执黑，对弈 Egaroucid"};
         static readonly Color Ink=Color.FromArgb(26,52,46),Muted=Color.FromArgb(72,98,89);
         static readonly Color Canvas=Color.FromArgb(233,241,237),Tint=Color.FromArgb(240,247,243);
         static readonly Color Warm=Color.FromArgb(251,239,225),Cool=Color.FromArgb(227,246,244);
@@ -132,6 +135,8 @@ namespace Othello.Basic {
         readonly Button startGame=new Button(),pauseGame=new Button(),resumeGame=new Button(),endGame=new Button();
         readonly Button restartGame=new Button(),applyMode=new Button(),toggleEdit=new Button(),editCell=new Button(),history=new Button();
         readonly Button aiSettings=new Button();
+        readonly Button openSettings=new Button { Name="openSettings" },returnToMatch=new Button();
+        readonly Button[] modeEntries=new Button[4];
         readonly Button undo=new Button();
         readonly ComboBox gameMode=new ComboBox(),piece=new ComboBox();
         readonly NumericUpDown limit=new NumericUpDown { Minimum=1,Maximum=3600,Value=180 };
@@ -147,13 +152,20 @@ namespace Othello.Basic {
         readonly RowStyle scoreRow=new RowStyle(SizeType.Absolute,49);
         readonly RowStyle aiOutlookRow=new RowStyle(SizeType.Absolute,0),aiRatesRow=new RowStyle(SizeType.Absolute,0);
         readonly Label limitLabel=Label("时长 (s)");
+        readonly TableLayoutPanel modeFields=Grid(3,19,0);
         readonly TextBox log=new TextBox();
         readonly TextBox projectMembers=new TextBox { Name="projectMembers",AccessibleName="项目成员",MaxLength=120 };
+        readonly Label pageTitle=Label("普通对弈"),pageDetail=Label(""),engineFile=Label("");
+        readonly NumericUpDown preferredLevel=new NumericUpDown { Name="preferredLevel",Minimum=0,Maximum=60,Value=5 };
+        readonly NumericUpDown preferredSeconds=new NumericUpDown { Name="preferredSeconds",Minimum=1,Maximum=3600,Value=180 };
+        readonly CheckBox preferredOdds=new CheckBox { Text="在 AI 对弈中显示实时胜率",Dock=DockStyle.Fill };
+        Control menuPage,matchPage,settingsPage,settingsReturn;
         readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
         volatile bool stopped=true;
         bool connecting,active;
         int connectionAttempt;
         bool selectingAiLevel;
+        bool selectingFromBoard,modeSelectionPending;
         int savedSeconds=180,savedLevel=5;
         EgaroucidEngine legacyEngine,requestedLegacyEngine;
         BoardState modeBeforeRequest,searchPosition,submittedPosition,failedAiPosition,analyzedPosition;
@@ -225,7 +237,7 @@ namespace Othello.Basic {
             grid.Controls.Add(input,column,1);
         }
         void Build() {
-            var layout=Grid(1,68,76,56,0);
+            var layout=Grid(1,68,76,0);
             layout.Padding=new Padding(12);
             Controls.Add(layout);
 
@@ -260,21 +272,171 @@ namespace Othello.Basic {
             layout.Controls.Add(title,0,0);
 
             layout.Controls.Add(BuildConnectionControls(),0,1);
-            layout.Controls.Add(BuildGameControls(),0,2);
+            var workspace=new Panel { Dock=DockStyle.Fill,Margin=Padding.Empty };
+            layout.Controls.Add(workspace,0,2);
+            menuPage=BuildMenu();
+            matchPage=BuildMatchPage();
+            settingsPage=BuildSettingsPage();
+            workspace.Controls.Add(menuPage);
+            workspace.Controls.Add(matchPage);
+            workspace.Controls.Add(settingsPage);
+            ShowPage(menuPage);
+        }
+        Control BuildMatchPage() {
+            var page=Grid(1,56,0);
+            page.Name="matchPage";
+            page.Controls.Add(BuildGameControls(),0,0);
             var body=Grid(2,0);
             body.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,338);
-            var boardArea=Grid(1,0,24);
+            var boardArea=Grid(1,37,0,24);
             boardArea.Margin=new Padding(0,0,10,0);
             boardArea.BackColor=board.BackColor;
             board.Dock=DockStyle.Fill;board.Margin=Padding.Empty;
-            boardArea.Controls.Add(board,0,0);
+            var caption=Grid(2,0);
+            caption.Padding=new Padding(13,3,13,0);
+            caption.ColumnStyles[0].Width=40;caption.ColumnStyles[1].Width=60;
+            pageTitle.Name="pageTitle";
+            pageTitle.Font=new Font(Font.FontFamily,14,FontStyle.Bold);
+            pageTitle.ForeColor=Color.White;
+            pageDetail.ForeColor=Color.FromArgb(214,234,226);
+            pageDetail.AutoEllipsis=true;
+            pageDetail.TextAlign=ContentAlignment.MiddleRight;
+            caption.Controls.Add(pageTitle,0,0);caption.Controls.Add(pageDetail,1,0);
+            boardArea.Controls.Add(caption,0,0);
+            boardArea.Controls.Add(board,0,1);
             boardArea.Controls.Add(new Label {
                 Dock=DockStyle.Fill,Margin=Padding.Empty,TextAlign=ContentAlignment.MiddleCenter,
                 ForeColor=Color.FromArgb(214,234,226),Text="棋盘快捷键  ·  方向键选格    Enter 确认    Ctrl+Z 悔棋"
-            },0,1);
+            },0,2);
             body.Controls.Add(boardArea,0,0);
             body.Controls.Add(BuildSidebar(),1,0);
-            layout.Controls.Add(body,0,3);
+            page.Controls.Add(body,0,1);
+            return page;
+        }
+        Control BuildMenu() {
+            var page=Grid(1,60,0,52);
+            page.Name="menuPage";
+            page.Padding=new Padding(12,0,12,8);
+            var heading=Label("选择对弈模式");
+            heading.Font=new Font(Font.FontFamily,20,FontStyle.Bold);
+            heading.ForeColor=Ink;
+            page.Controls.Add(heading,0,0);
+            var modes=Grid(2,0,0);
+            for(int i=0;i<modeEntries.Length;i++) {
+                int choice=i;
+                var card=Grid(1,0,48);
+                card.Margin=new Padding(0,0,10,10);
+                card.Padding=new Padding(10);
+                card.BackColor=Color.White;
+                var entry=new Button { Name="enterMode"+i,Font=new Font(Font.FontFamily,16,FontStyle.Bold) };
+                modeEntries[i]=entry;
+                Button(entry,ModeTitles[i],delegate { EnterMode(choice); },i==EgaroucidModeIndex);
+                var description=Label(ModeDetails[i]);
+                description.Padding=new Padding(6,0,0,0);
+                description.Cursor=Cursors.Hand;
+                description.Click+=delegate { if(entry.Enabled) EnterMode(choice); };
+                card.Controls.Add(entry,0,0);
+                card.Controls.Add(description,0,1);
+                modes.Controls.Add(card,i%2,i/2);
+            }
+            page.Controls.Add(modes,0,1);
+            var actions=Grid(4,0);
+            Button(openSettings,"设置",delegate { Safe(OpenSettings); });
+            Button(returnToMatch,"返回当前棋局",delegate { modeSelectionPending=false;ShowPage(matchPage);Render(); });
+            var records=new Button();
+            Button(records,"查看回放与排行",delegate { ShowArchive(); });
+            actions.Controls.Add(returnToMatch,0,0);
+            actions.Controls.Add(openSettings,1,0);
+            actions.Controls.Add(records,2,0);
+            page.Controls.Add(actions,0,2);
+            return page;
+        }
+        Control BuildSettingsPage() {
+            var page=Grid(1,60,0,52);
+            page.Name="settingsPage";
+            page.Padding=new Padding(12,0,12,8);
+            var heading=Label("设置");
+            heading.Font=new Font(Font.FontFamily,20,FontStyle.Bold);
+            heading.ForeColor=Ink;
+            page.Controls.Add(heading,0,0);
+            var settings=Grid(2,0);
+            settings.ColumnStyles[0].Width=60;settings.ColumnStyles[1].Width=40;
+            var ai=Grid(1,42,30,34,46,34,30,44,0);
+            ai.BackColor=Color.White;
+            ai.Margin=new Padding(0,0,10,8);
+            ai.Padding=new Padding(15,8,15,8);
+            var aiHeading=Label("AI 对弈");
+            aiHeading.Font=new Font(Font.FontFamily,14,FontStyle.Bold);
+            var pickEngine=new Button();
+            Button(pickEngine,"选择 Egaroucid 程序",delegate { Safe(SelectEgaroucid); });
+            engineFile.AutoEllipsis=true;
+            ai.Controls.Add(aiHeading,0,0);
+            ai.Controls.Add(Label("本机棋力引擎"),0,1);
+            ai.Controls.Add(engineFile,0,2);
+            ai.Controls.Add(pickEngine,0,3);
+            ai.Controls.Add(Label("默认 AI 等级"),0,4);
+            preferredLevel.Dock=DockStyle.Fill;
+            ai.Controls.Add(preferredLevel,0,5);
+            ai.Controls.Add(preferredOdds,0,6);
+            settings.Controls.Add(ai,0,0);
+            var clocks=Grid(1,42,36,32,0);
+            clocks.BackColor=Color.White;
+            clocks.Margin=new Padding(0,0,0,8);
+            clocks.Padding=new Padding(15,8,15,8);
+            var timeHeading=Label("双钟计时");
+            timeHeading.Font=new Font(Font.FontFamily,14,FontStyle.Bold);
+            clocks.Controls.Add(timeHeading,0,0);
+            clocks.Controls.Add(Label("新局每方默认时长（秒）"),0,1);
+            preferredSeconds.Dock=DockStyle.Fill;
+            clocks.Controls.Add(preferredSeconds,0,2);
+            settings.Controls.Add(clocks,1,0);
+            page.Controls.Add(settings,0,1);
+            var actions=Grid(4,0);
+            var back=new Button();var apply=new Button();
+            Button(back,"返回",delegate { ShowPage(settingsReturn); });
+            Button(apply,"应用设置",delegate { Safe(ApplySettings); },true);
+            actions.Controls.Add(back,0,0);actions.Controls.Add(apply,1,0);
+            page.Controls.Add(actions,0,2);
+            return page;
+        }
+        void ShowPage(Control page) {
+            menuPage.Visible=page==menuPage;
+            matchPage.Visible=page==matchPage;
+            settingsPage.Visible=page==settingsPage;
+            page.BringToFront();
+        }
+        void EnterMode(int choice) {
+            modeSelectionPending=true;
+            gameMode.SelectedIndex=choice;
+            ShowPage(matchPage);
+            if(!session.Connected && !connecting && mode.SelectedIndex==0) OnConnect(this,EventArgs.Empty);
+            else Render();
+        }
+        void ShowArchive() {
+            Safe(delegate { using(var window=new ArchiveWindow(archive,ReadEgaroucidPath)) window.ShowDialog(this); });
+        }
+        void OpenSettings() {
+            preferredLevel.Value=selectingAiLevel?limit.Value:savedLevel;
+            preferredSeconds.Value=selectingAiLevel?savedSeconds:limit.Value;
+            preferredOdds.Checked=liveOdds.Checked;
+            RefreshEngineName();
+            settingsReturn=matchPage.Visible?matchPage:menuPage;
+            ShowPage(settingsPage);
+        }
+        void RefreshEngineName() {
+            string path=ReadEgaroucidPath();
+            engineFile.Text=File.Exists(path)?Path.GetFileName(path):"尚未选择 Egaroucid 程序";
+        }
+        void ApplySettings() {
+            savedLevel=(int)preferredLevel.Value;
+            savedSeconds=(int)preferredSeconds.Value;
+            limit.Value=selectingAiLevel?savedLevel:savedSeconds;
+            liveOdds.Checked=preferredOdds.Checked;
+            if(legacyEngine!=null) legacyEngine=new EgaroucidEngine(ReadEgaroucidPath(),savedLevel);
+            CancelSearch();
+            analyzedPosition=failedAiPosition=null;
+            ShowPage(settingsReturn);
+            Render();
         }
         Control BuildConnectionControls() {
             var serial=Grid(2,0);
@@ -341,17 +503,22 @@ namespace Othello.Basic {
             scores.Controls.Add(clock,0,0);scores.Controls.Add(scoring,0,1);
             scores.Controls.Add(aiOutlook,0,2);scores.Controls.Add(aiRates,0,3);
             sidebar.Controls.Add(scores,0,2);
-            var settings=Grid(3,19,0);
+            var settings=modeFields;
             settings.ColumnStyles[0].Width=50;
             settings.ColumnStyles[1].Width=21;
             settings.ColumnStyles[2].Width=29;
             Combo(gameMode,new[]{"普通","闯关","计时",GameArchive.ModeName(GameMode.ExternalAi)},0);
-            gameMode.SelectedIndexChanged+=delegate { UpdateModeInput(); };
+            gameMode.SelectedIndexChanged+=delegate {
+                if(!selectingFromBoard) modeSelectionPending=true;
+                UpdateModeInput();
+                if(!selectingFromBoard) Render();
+            };
             AddField(settings,0,"新局模式",gameMode);
             AddField(settings,1,limitLabel,limit);
             Button(applyMode,"设定模式",delegate { Safe(ApplyMode); });
             settings.Controls.Add(applyMode,2,0);
             settings.SetRowSpan(applyMode,2);
+            UpdateModeInput();
             sidebar.Controls.Add(settings,0,3);
             status.Dock=DockStyle.Fill;
             status.Padding=new Padding(7,1,5,1);status.AutoEllipsis=true;
@@ -397,7 +564,7 @@ namespace Othello.Basic {
             var actions=Grid(2,0);
             actions.ColumnStyles[0].Width=60;actions.ColumnStyles[1].Width=40;
             actions.Margin=new Padding(0,0,0,8);
-            var matchActions=Grid(5,0);
+            var matchActions=Grid(6,0);
             matchActions.BackColor=Color.White;
             matchActions.Margin=new Padding(0,0,8,0);
             matchActions.Padding=new Padding(6,2,6,2);
@@ -409,8 +576,10 @@ namespace Othello.Basic {
             Button(resumeGame,"继续",delegate { Command(GameControl.Resume); });
             Button(endGame,"结束对局",delegate { Command(GameControl.End); });
             Button(restartGame,"重开本局",delegate { Command(GameControl.Restart); });
-            Button(history,"回放与排行",delegate { Safe(delegate { using(var window=new ArchiveWindow(archive,ReadEgaroucidPath)) window.ShowDialog(this); }); });
-            Button(aiSettings,"AI 设置",delegate { Safe(SelectEgaroucid); });
+            var home=new Button();
+            Button(home,"主菜单",delegate { ShowPage(menuPage);Render(); });
+            Button(history,"回放与排行",delegate { ShowArchive(); });
+            Button(aiSettings,"设置",delegate { Safe(OpenSettings); });
             liveOdds.FlatAppearance.BorderColor=Color.FromArgb(193,209,202);
             liveOdds.FlatAppearance.CheckedBackColor=Color.FromArgb(196,226,213);
             liveOdds.BackColor=Tint;
@@ -418,13 +587,17 @@ namespace Othello.Basic {
                 liveOdds.Text=liveOdds.Checked?"关闭实时胜率":"开启实时胜率";
                 Render(); TickLiveOdds();
             };
-            matchActions.Controls.AddRange(new Control[]{startGame,pauseGame,resumeGame,restartGame,endGame});
+            matchActions.Controls.AddRange(new Control[]{home,startGame,pauseGame,resumeGame,restartGame,endGame});
             utilities.Controls.AddRange(new Control[]{history,aiSettings,liveOdds});
             actions.Controls.Add(matchActions,0,0);actions.Controls.Add(utilities,1,0);
             return actions;
         }
         void UpdateModeInput() {
             bool useLevel=gameMode.SelectedIndex==EgaroucidModeIndex;
+            bool showLimit=useLevel||gameMode.SelectedIndex==2;
+            limit.Visible=limitLabel.Visible=showLimit;
+            modeFields.ColumnStyles[0].Width=showLimit?50:71;
+            modeFields.ColumnStyles[1].Width=showLimit?21:0;
             limitLabel.Text=useLevel?"AI 等级":gameMode.SelectedIndex==2?"每方 (s)":"时长 (s)";
             if(useLevel==selectingAiLevel) return;
             selectingAiLevel=useLevel;
@@ -444,8 +617,10 @@ namespace Othello.Basic {
                 CheckFileExists=true,FileName=ReadEgaroucidPath() }) {
                 if(picker.ShowDialog(this)!=DialogResult.OK) return;
                 File.WriteAllText(EgaroucidEngine.ConfigPath,picker.FileName);
+                if(legacyEngine!=null) legacyEngine=new EgaroucidEngine(picker.FileName,savedLevel);
                 CancelSearch();
                 failedAiPosition=analyzedPosition=null;
+                RefreshEngineName();
                 session.Report("已选择 "+Path.GetFileName(picker.FileName));
             }
         }
@@ -579,7 +754,7 @@ namespace Othello.Basic {
         public void Shutdown() {
             stopped=true;
             if(InvokeRequired) { if(IsHandleCreated) BeginInvoke(new Action(Shutdown));return; }
-            active=false;connectionAttempt++;connecting=false;timer.Stop();StopEgaroucid();session.Disconnect();Render();
+            active=false;connectionAttempt++;connecting=false;timer.Stop();StopEgaroucid();session.Disconnect();ShowPage(menuPage);Render();
         }
         void Disconnect() { connectionAttempt++;connecting=false;StopEgaroucid();Safe(session.Disconnect); }
         void RefreshPorts() {
@@ -592,6 +767,7 @@ namespace Othello.Basic {
         }
         void OnConnect(object sender,EventArgs args) {
             if(connecting || !active) return;
+            if(menuPage.Visible) ShowPage(matchPage);
             try {
                 ITransport device;
                 if(mode.SelectedIndex==0) device=new SimulatedTransport();
@@ -681,6 +857,21 @@ namespace Othello.Basic {
             MatchState match=state==null?null:state.Match;
             bool legacyTimed=match!=null && match.LegacyTimedMode;
             bool aiMode=InEgaroucidMode(state);
+            if(synced && match!=null && !state.Standby) {
+                int actualMode=aiMode?EgaroucidModeIndex:Math.Min(EgaroucidModeIndex,(int)match.Mode);
+                if(!modeSelectionPending && gameMode.SelectedIndex!=actualMode) {
+                    selectingFromBoard=true;
+                    try { gameMode.SelectedIndex=actualMode; }
+                    finally { selectingFromBoard=false; }
+                }
+                if(gameMode.SelectedIndex==actualMode) modeSelectionPending=false;
+            }
+            int pageMode=Math.Max(0,gameMode.SelectedIndex);
+            string title=ModeTitles[pageMode];
+            string detail=!connected?"连接后可开局":state!=null&&state.Standby?"按实体 S4 开局":
+                modeSelectionPending?"点击右侧「设定模式」开新局":ModeDetails[pageMode];
+            if(pageTitle.Text!=title) pageTitle.Text=title;
+            if(pageDetail.Text!=detail) pageDetail.Text=detail;
             if(state==null) archive.ResetConnection();
             string archiveError=null;
             try { archive.Observe(state,mode.SelectedIndex==0,aiMode&&Casual(state)); }
@@ -693,7 +884,12 @@ namespace Othello.Basic {
             move.Enabled=active&&synced&&!session.Waiting&&!legacyTimed&&state.Status==0&&!state.ComputerTurn&&!egaroucidTurn&&
                 (match==null||match.Phase==GamePhase.Running);
             finish.Enabled=active;history.Enabled=active;aiSettings.Enabled=active;
+            foreach(var entry in modeEntries) entry.Enabled=active;
+            openSettings.Enabled=active;
+            returnToMatch.Enabled=active&&connected;
+            aiSettings.Text=pageMode==EgaroucidModeIndex?"AI 设置":"设置";
             liveOdds.Enabled=active&&aiMode;
+            liveOdds.Visible=pageMode==EgaroucidModeIndex||aiMode;
             bool ready=active&&synced&&!session.Waiting&&match!=null&&!state.Standby;
             startGame.Enabled=ready&&!legacyTimed&&match.Phase==GamePhase.Finished;
             pauseGame.Enabled=ready&&match.Phase==GamePhase.Running;
