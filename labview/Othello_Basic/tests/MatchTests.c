@@ -128,6 +128,7 @@ static unsigned reported_mode(void)
 static void exercise_standby(void)
 {
     AppBasicSnapshot snapshot;
+    char command[OT_LINE_MAX];
     AppBasicPorts ports = { always_ready, capture_frame, NULL, NULL };
     AppBasic_Init(&ports);
     AppBasic_Tick(0u);
@@ -168,6 +169,18 @@ static void exercise_standby(void)
     AppBasic_GetSnapshot(&snapshot);
     check(!snapshot.standby && snapshot.result == OT_RESULT_NONE && snapshot.game.black == 2u &&
         snapshot.game.white == 2u && snapshot.game.turn == OT_BLACK,"S4 opens a fresh board after standby");
+    snprintf(command, sizeof(command), "@CTL,4,%lu,MODE,1,180",(unsigned long)snapshot.game.revision);
+    send_command(command);
+    check(reported_mode()==OT_CHALLENGE,"serial mode switch from S4 ordinary board starts challenge");
+    AppBasic_GetSnapshot(&snapshot);
+    snprintf(command, sizeof(command), "@PLAY,5,%lu,2,3",(unsigned long)snapshot.game.revision);
+    send_command(command);
+    AppBasic_GetSnapshot(&snapshot);
+    check(snapshot.game.turn==OT_WHITE && snapshot.game.black==4u,"black D3 leaves white to the STM32");
+    AppBasic_Tick(OT_COMPUTER_DELAY_MS);
+    AppBasic_GetSnapshot(&snapshot);
+    check(snapshot.game.turn==OT_BLACK && snapshot.game.black==3u && snapshot.game.white==3u &&
+        reported_mode()==OT_CHALLENGE,"STM32 automatically answers white and broadcasts challenge state");
 
     check(app_led_board_pixel(OT_EMPTY,1u,OT_BLACK)==0x0E3800u &&
         app_led_board_pixel(OT_EMPTY,1u,OT_WHITE)==0x380038u &&

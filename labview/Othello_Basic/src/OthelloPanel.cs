@@ -602,7 +602,7 @@ namespace Othello.Basic {
             BoardState state=session.State;
             MatchState match=state==null?null:state.Match;
             bool aiMode=InEgaroucidMode(state);
-            if(!connected) archive.ResetConnection();
+            if(state==null) archive.ResetConnection();
             string archiveError=null;
             try { archive.Observe(state,mode.SelectedIndex==0,aiMode&&Casual(state)); }
             catch(IOException error) { archiveError=error.Message; }

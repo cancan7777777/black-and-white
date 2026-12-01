@@ -8,12 +8,13 @@ namespace Othello.Basic {
         ITransport transport;
         readonly LineBuffer lines=new LineBuffer();
         readonly Queue<string> log=new Queue<string>();
-        uint nextSequence=1, pending, supersededPoll;
+        uint nextSequence=1, pending, discardedSequence;
         RequestKind pendingKind;
         DateTime deadline;
         DateTime nextPoll;
         int generation;
         string syncCommand;
+        GameMode? pendingMode;
         bool computerSupported, stagesSupported, keyboardAiSupported, externalAiSupported, needsSync;
         public BoardState State { get; private set; }
         public bool Connected { get { return transport!=null; } }
@@ -55,26 +56,26 @@ namespace Othello.Basic {
             } catch { device.Dispose(); transport=null; throw; }
         }
         public void Disconnect() {
-            generation++; pending=supersededPoll=0; State=null; needsSync=true; lines.Clear();
+            generation++; pending=discardedSequence=0; pendingMode=null; State=null; needsSync=true; lines.Clear();
             ITransport old=transport; transport=null;
             if(old!=null) old.Dispose();
             Message="未连接"; Notify();
         }
-        void Request(string body,RequestKind kind=RequestKind.Command) {
+        void Request(string body,RequestKind kind=RequestKind.Command,GameMode? requestedMode=null) {
             if(transport==null) throw new InvalidOperationException("请先连接");
             if(Waiting || (kind==RequestKind.Poll && pending!=0))
                 throw new InvalidOperationException("正在等待下位机确认，请勿重复发送");
             // A read-only poll can be superseded. Its reply must not replace the player's confirmed action.
-            if(pending!=0) supersededPoll=pending;
+            if(pending!=0) discardedSequence=pending;
             uint seq=nextSequence++; if(nextSequence==0) nextSequence=1;
-            if(seq==supersededPoll) supersededPoll=0;
-            pending=seq; pendingKind=kind; deadline=DateTime.UtcNow.AddMilliseconds(1500);
+            if(seq==discardedSequence) discardedSequence=0;
+            pending=seq; pendingKind=kind; pendingMode=requestedMode; deadline=DateTime.UtcNow.AddMilliseconds(1500);
             string frame=Protocol.Frame(body.Replace("{seq}",seq.ToString(CultureInfo.InvariantCulture)));
             if(kind!=RequestKind.Poll) AddLog("TX "+frame.TrimEnd());
             try {
                 transport.Send(frame);
                 if(kind!=RequestKind.Poll) Notify();
-            } catch { pending=0; needsSync=true; throw; }
+            } catch { pending=0; pendingMode=null; needsSync=true; throw; }
         }
         public void Refresh() { Request(syncCommand+",{seq}",RequestKind.Refresh); }
         public void Move(int row,int col) {
@@ -103,12 +104,15 @@ namespace Othello.Basic {
         }
         public void Control(GameControl command, GameMode mode=GameMode.Casual, int limitSeconds=0) {
             RequireAdvanced();
+            if(command==GameControl.Mode && mode==GameMode.Challenge && !computerSupported)
+                throw new InvalidOperationException("当前固件未提供人机闯关，请核对烧录版本");
             if(command==GameControl.Mode && mode==GameMode.Ai && !SupportsKeyboardAi)
                 throw new InvalidOperationException("当前固件不支持旧版板载 AI 模式");
             if(command==GameControl.Mode && mode==GameMode.ExternalAi && !SupportsExternalAi)
                 throw new InvalidOperationException("请更新下位机固件以使用实体键启动 AI 对弈");
             Request(string.Format(CultureInfo.InvariantCulture,"@CTL,{{seq}},{0},{1},{2},{3}",
-                State.Revision,command.ToString().ToUpperInvariant(),(int)mode,limitSeconds));
+                State.Revision,command.ToString().ToUpperInvariant(),(int)mode,limitSeconds),
+                requestedMode:command==GameControl.Mode?(GameMode?)mode:null);
         }
         public void Edit(int row,int col,int piece) {
             RequireAdvanced();
@@ -119,8 +123,8 @@ namespace Othello.Basic {
         public void Tick() {
             DateTime now=DateTime.UtcNow;
             if(pending!=0 && now>=deadline) {
-                if(pendingKind==RequestKind.Poll) supersededPoll=pending;
-                pending=0;needsSync=true;
+                if(pendingKind==RequestKind.Poll) discardedSequence=pending;
+                pending=0;pendingMode=null;needsSync=true;
                 Report("等待棋盘同步超时，请刷新棋盘或核对串口设置");
             }
             bool computer=State!=null && State.ComputerTurn;
@@ -136,14 +140,28 @@ namespace Othello.Basic {
                 if(fields[0]=="@GAME7" || fields[0]=="@GAME6" || fields[0]=="@GAME5" || fields[0]=="@GAME4" || fields[0]=="@GAME3" || fields[0]=="@GAME2" ||
                     fields[0]=="@GAME" || fields[0]=="@STATE") {
                     BoardState state=Protocol.ParseState(fields);
-                    if(state.Sequence!=0 && state.Sequence==supersededPoll) return;
+                    if(state.Sequence!=0 && state.Sequence==discardedSequence) return;
                     bool poll=state.Sequence!=0 && state.Sequence==pending && pendingKind==RequestKind.Poll;
                     bool announce=!poll || !Synchronized || state.Revision!=State.Revision;
                     if(announce) AddLog("RX "+line.TrimEnd());
                     if(state.Sequence!=0 && state.Sequence!=pending) { Report("忽略不属于当前请求的 STATE"); return; }
                     bool requestedRefresh=state.Sequence!=0 && pendingKind!=RequestKind.Command;
+                    // A reset clears the negotiated format before the STM32 broadcasts standby or the S4 opening.
+                    bool resetBroadcast=state.Sequence==0 && state.Match==null &&
+                        ((state.Revision==2 && state.Status==1 && state.Black==0 && state.White==0) ||
+                         (state.Revision==3 && state.Status==0 && state.Turn==1 && state.Black==2 && state.White==2));
+                    if(resetBroadcast && State!=null && State.Match!=null && state.Revision<=State.Revision) {
+                        if(pending!=0) discardedSequence=pending;
+                        pending=0;pendingMode=null;
+                        State=null;needsSync=true;
+                        computerSupported=stagesSupported=keyboardAiSupported=externalAiSupported=false;
+                        syncCommand="@SYNC7";
+                        Report("检测到板端重新启动，正在同步棋盘");
+                        try { Refresh(); } catch(Exception error) { Report(error.Message); }
+                        return;
+                    }
                     if(State!=null && state.Revision<State.Revision && !requestedRefresh) {
-                        if(state.Sequence!=0) { pending=0;needsSync=true; }
+                        if(state.Sequence!=0) { pending=0;pendingMode=null;needsSync=true; }
                         Report("忽略旧棋盘版本，板卡重启后可刷新棋盘");
                         return;
                     }
@@ -167,16 +185,27 @@ namespace Othello.Basic {
                     }
                     State=state;
                     needsSync=false;
+                    GameMode? acknowledgedMode=null;
                     if(state.Sequence!=0 && state.Sequence==pending) {
                         if(requestedRefresh) syncCommand=fields[0]=="@GAME7"?"@SYNC7":fields[0]=="@GAME6"?"@SYNC6":externalAiSupported?"@SYNC5":keyboardAiSupported?"@SYNC4":stagesSupported?"@SYNC3":
                             computerSupported?"@SYNC2":state.Match!=null?"@SYNC":"@GET";
-                        pending=0;
+                        acknowledgedMode=pendingMode;
+                        pending=0;pendingMode=null;
                     }
-                    if(announce) Message=Describe(state);
+                    if(acknowledgedMode.HasValue) {
+                        string requestedName=GameArchive.ModeName(acknowledgedMode.Value);
+                        string actualName=state.Match==null?"未知":GameArchive.ModeName(state.Match.ActiveMode);
+                        if(state.Match==null || state.Match.ActiveMode!=acknowledgedMode.Value || state.Standby)
+                            Message="模式未生效 · 请求 "+requestedName+"，板端为 "+(state.Standby?"待机":actualName);
+                        else if(acknowledgedMode.Value==GameMode.Challenge && !state.ComputerOpponent)
+                            Message="板端未确认人机闯关，请核对固件版本";
+                        else Message="已切换 · "+(state.ComputerOpponent && acknowledgedMode.Value==GameMode.Challenge?"闯关（人机）":actualName);
+                        AddLog(Message);
+                    } else if(announce) Message=Describe(state);
                     Notify();
                 } else if(fields[0]=="@ERROR" && fields.Length==3) {
                     uint seq=Protocol.Number(fields[1]);
-                    if(seq!=0 && seq==supersededPoll) return;
+                    if(seq!=0 && seq==discardedSequence) return;
                     AddLog("RX "+line.TrimEnd());
                     if(seq!=pending && seq!=0) { Report("忽略旧请求 ERROR"); return; }
                     string reason=fields[2];
@@ -188,7 +217,7 @@ namespace Othello.Basic {
                         Refresh();
                         return;
                     }
-                    pending=0;
+                    pending=0;pendingMode=null;
                     if(reason=="STALE") needsSync=true;
                     Report(reason=="ILLEGAL"?"非法落子：必须至少翻转对方 1 枚棋子":reason=="STALE"?"版本已过期，正在刷新棋盘":
                         reason=="COMPUTER_TURN"?"请等待电脑走白":reason=="STANDBY"?"点阵待机，请按实体 S4 开局":"下位机错误："+reason);
