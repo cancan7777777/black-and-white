@@ -425,11 +425,12 @@ int main(void)
     check(!ot_match_tick(&m,450u) && m.remaining_ms[0]==700u && m.remaining_ms[1]==850u,"only white spends time after black places a piece");
     check(ot_match_control(&m,OT_PAUSE,0u,0u) && !ot_match_tick(&m,900u) &&
           ot_match_control(&m,OT_RESUME,0u,0u),"pause leaves both clocks frozen");
-    check(ot_match_control(&m,OT_TOGGLE_EDIT,0u,0u) && !ot_match_tick(&m,1200u) &&
-          ot_match_control(&m,OT_TOGGLE_EDIT,0u,0u),"the edit overlay returns to running");
-    check(m.remaining_ms[0]==700u && m.remaining_ms[1]==550u,"a running white clock continues during edit mode");
-    check(!ot_match_tick(&m,1749u) && m.remaining_ms[1]==1u,"white can still play one ms before its deadline");
-    check(ot_match_tick(&m,1800u) && m.result==OT_RESULT_TIME && m.remaining_ms[0]==700u &&
+    check(ot_match_control(&m,OT_TOGGLE_EDIT,0u,0u) && !ot_match_tick(&m,2000u) &&
+          m.phase==OT_EDITING && m.elapsed_ms==450u,"editing freezes play time even beyond the former deadline");
+    check(ot_match_control(&m,OT_TOGGLE_EDIT,0u,0u) && m.phase==OT_RUNNING &&
+          m.remaining_ms[0]==700u && m.remaining_ms[1]==850u,"leaving edit resumes with both clock values intact");
+    check(!ot_match_tick(&m,2849u) && m.remaining_ms[1]==1u,"the editing interval is excluded from white's deadline");
+    check(ot_match_tick(&m,2900u) && m.result==OT_RESULT_TIME && m.remaining_ms[0]==700u &&
           m.remaining_ms[1]==0u && m.elapsed_ms==1300u && m.total==4u,"only white runs out and an overshoot is not counted");
     check(ot_match_control(&m,OT_START,0u,0u) && m.remaining_ms[0]==1000u && m.remaining_ms[1]==1000u,
           "new round resets both sides");
@@ -452,6 +453,8 @@ int main(void)
     check(m.phase==OT_EDITING && m.remaining_ms[0]==900u &&
           ot_match_control(&m,OT_UNDO,0u,0u) && m.game.board[19]==OT_EMPTY &&
           m.phase==OT_EDITING && m.edited,"editing a paused game stays paused and the edit can be undone");
+    check(ot_match_control(&m,OT_TOGGLE_EDIT,0u,0u) && m.phase==OT_PAUSED,
+          "leaving edit mode does not resume a previously paused game");
     check(ot_match_control(&m,OT_SET_MODE,OT_CHALLENGE,180u) && ot_match_move(&m,2u,3u) &&
           ot_match_tick(&m,2000u+OT_COMPUTER_DELAY_MS),"board computer replies to D3");
     check(ot_match_control(&m,OT_UNDO,0u,0u) && m.game.turn==OT_BLACK &&

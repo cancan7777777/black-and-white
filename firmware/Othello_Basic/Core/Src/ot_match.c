@@ -323,7 +323,7 @@ uint8_t ot_match_tick(OtMatch *m, uint32_t now)
     uint32_t delta = m->clock_seen ? now - m->clock_ms : 0u;
     m->clock_seen = 1u;
     m->clock_ms = now;
-    if (m->phase != OT_RUNNING && !(m->phase == OT_EDITING && m->before_edit == OT_RUNNING)) return 0u;
+    if (m->phase != OT_RUNNING) return 0u;
     if (m->mode == OT_TIMED) {
         uint32_t *remaining = &m->remaining_ms[m->game.turn == OT_WHITE ? 1u : 0u];
         if (delta >= *remaining) {
