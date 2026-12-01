@@ -22,7 +22,7 @@ int ot_state(const OtGame *g, uint32_t seq, char *out, size_t cap)
 
 int ot_match_state(const OtMatch *m, OtStateFormat format, uint32_t seq, char *out, size_t cap)
 {
-    static const char *const tags[] = { "@STATE", "@GAME", "@GAME2", "@GAME3", "@GAME4", "@GAME5", "@GAME6", "@GAME7" };
+    static const char *const tags[] = { "@STATE", "@GAME", "@GAME2", "@GAME3", "@GAME4", "@GAME5", "@GAME6", "@GAME7", "@GAME8" };
     OtMode wire_mode = m->mode == OT_EXTERNAL_AI && format < OT_FORMAT_EXTERNAL_AI ? OT_CASUAL : m->mode;
     uint32_t remaining = m->result == OT_RESULT_TIME ? 0u : m->remaining_ms[m->game.turn == OT_WHITE ? 1u : 0u];
     int base, n;
@@ -36,8 +36,11 @@ int ot_match_state(const OtMatch *m, OtStateFormat format, uint32_t seq, char *o
     if (n < 0 || (size_t)n >= cap - (size_t)base) return -1;
     base += n;
     if (format >= OT_FORMAT_STAGES) {
+        unsigned score = ot_match_score_half(m);
+        /* Older host parsers require a zero per-round score for edited terminal snapshots. */
+        if (format < OT_FORMAT_ACTIONS && m->edited && m->phase == OT_FINISHED) score = 0u;
         n = snprintf(out + base, cap - (size_t)base, ",%u,%u,%u",
-                     (unsigned)m->stage, ot_match_score_half(m), (unsigned)m->total_half_point);
+                     (unsigned)m->stage, score, (unsigned)m->total_half_point);
         if (n < 0 || (size_t)n >= cap - (size_t)base) return -1;
         base += n;
     }
@@ -47,8 +50,17 @@ int ot_match_state(const OtMatch *m, OtStateFormat format, uint32_t seq, char *o
         if (n < 0 || (size_t)n >= cap - (size_t)base) return -1;
         base += n;
     }
-    if (format == OT_FORMAT_STANDBY) {
+    if (format >= OT_FORMAT_STANDBY) {
         n = snprintf(out + base, cap - (size_t)base, ",%u", (unsigned)m->standby);
+        if (n < 0 || (size_t)n >= cap - (size_t)base) return -1;
+        base += n;
+    }
+    if (format == OT_FORMAT_ACTIONS) {
+        unsigned editing = m->board_action == OT_ACTION_EDIT;
+        n = snprintf(out + base, cap - (size_t)base, ",%u,%u,%u,%u,%u",
+                     (unsigned)ot_match_can_undo(m), (unsigned)m->board_action,
+                     editing ? (unsigned)m->edit_cell + 1u : 0u,
+                     editing ? (unsigned)m->edit_before : 0u, editing ? (unsigned)m->edit_after : 0u);
         if (n < 0 || (size_t)n >= cap - (size_t)base) return -1;
         base += n;
     }
@@ -59,7 +71,7 @@ static int number(const char *s,uint32_t *v){uint32_t n=0;unsigned d;if(!s||!*s)
 static int hex4(const char *s,uint16_t *v){unsigned i,d;uint16_t n=0;if(strlen(s)!=4)return 0;for(i=0;i<4;i++){char c=s[i];if(c>='0'&&c<='9')d=c-'0';else if(c>='A'&&c<='F')d=c-'A'+10;else if(c>='a'&&c<='f')d=c-'a'+10;else return 0;n=(uint16_t)((n<<4)|d);}*v=n;return 1;}
 int ot_match_command(OtMatch *m, OtStateFormat *format, const char *line, char *out, size_t cap)
 {
-    static const char *const names[] = { "START", "PAUSE", "RESUME", "END", "RESTART", "MODE", "EDIT" };
+    static const char *const names[] = { "START", "PAUSE", "RESUME", "END", "RESTART", "MODE", "EDIT", "UNDO" };
     char buf[OT_LINE_MAX], *last, *fields[6], *p;
     size_t n = strlen(line);
     unsigned count = 1, action;
@@ -90,6 +102,7 @@ int ot_match_command(OtMatch *m, OtStateFormat *format, const char *line, char *
         else if (!strcmp(buf, "@SYNC5")) reply = OT_FORMAT_EXTERNAL_AI;
         else if (!strcmp(buf, "@SYNC6")) reply = OT_FORMAT_CLOCKS;
         else if (!strcmp(buf, "@SYNC7")) reply = OT_FORMAT_STANDBY;
+        else if (!strcmp(buf, "@SYNC8")) reply = OT_FORMAT_ACTIONS;
         else return err(seq, "COMMAND", out, cap);
         *format = reply == OT_FORMAT_COMPUTER ? OT_FORMAT_ADVANCED : reply;
         return ot_match_state(m, reply, seq, out, cap);
@@ -105,7 +118,7 @@ int ot_match_command(OtMatch *m, OtStateFormat *format, const char *line, char *
     if (!strcmp(buf, "@CTL")) {
         for (action = 0; action < sizeof(names) / sizeof(names[0]); ++action)
             if (!strcmp(fields[3], names[action])) break;
-        if (action > OT_TOGGLE_EDIT || !number(fields[4], &a) || !number(fields[5], &b))
+        if (action > OT_UNDO || !number(fields[4], &a) || !number(fields[5], &b))
             return err(seq, "FORMAT", out, cap);
         if (!ot_match_control(m, (OtControl)action, a, b)) return err(seq, "CONTROL", out, cap);
     } else {

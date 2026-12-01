@@ -7,7 +7,8 @@ namespace Othello.Basic {
     public enum GameMode { Casual, Challenge, Timed, Ai, ExternalAi }
     public enum GamePhase { Running, Paused, Editing, Finished }
     public enum GameResult { None, Board, Time, Exit, Win, Over }
-    public enum GameControl { Start, Pause, Resume, End, Restart, Mode, Edit }
+    public enum GameControl { Start, Pause, Resume, End, Restart, Mode, Edit, Undo }
+    public enum BoardAction { None, Edit, Undo }
     public sealed class MatchState {
         public GameMode Mode { get; internal set; }
         public GameMode ActiveMode { get; internal set; }
@@ -28,6 +29,11 @@ namespace Othello.Basic {
         public uint ElapsedMs { get; internal set; }
         public uint LimitSeconds { get; internal set; }
         public bool Edited { get; internal set; }
+        internal bool CanUndo { get; set; }
+        internal BoardAction Action { get; set; }
+        internal int EditSquare { get; set; }
+        internal int EditBefore { get; set; }
+        internal int EditAfter { get; set; }
     }
     public sealed class BoardState {
         public uint Sequence { get; private set; }
@@ -53,7 +59,7 @@ namespace Othello.Basic {
         }
     }
     public static class Protocol {
-        public const int MaxLine = 192;
+        public const int MaxLine = 224;
         public static ushort Crc(string text) {
             ushort crc=0xffff;
             foreach (char ch in text) {
@@ -87,7 +93,8 @@ namespace Othello.Basic {
         }
         public static BoardState ParseState(string[] f) {
             bool keyboardAi=f.Length==21 && f[0]=="@GAME4";
-            bool standbyFormat=f.Length==24 && f[0]=="@GAME7";
+            bool actions=f.Length==29 && f[0]=="@GAME8";
+            bool standbyFormat=actions || (f.Length==24 && f[0]=="@GAME7");
             bool clocks=standbyFormat || (f.Length==23 && f[0]=="@GAME6");
             bool externalAi=clocks || (f.Length==21 && f[0]=="@GAME5");
             bool staged=keyboardAi || externalAi || (f.Length==21 && f[0]=="@GAME3");
@@ -111,7 +118,7 @@ namespace Othello.Basic {
                 uint stage=0, scoreHalf=black*2, totalHalf=0;
                 if(staged) {
                     stage=Number(f[18]); scoreHalf=Number(f[19]); totalHalf=Number(f[20]);
-                    uint expectedScore=phase==3 && (edited==1 || result==3) ? 0 : black*(mode==1?stage:2);
+                    uint expectedScore=phase==3 && (result==3 || (!actions && edited==1)) ? 0 : black*(mode==1?stage:2);
                     if((mode==1 ? stage<1 || stage>4 : stage!=0 || totalHalf!=0) || totalHalf>1 || scoreHalf!=expectedScore)
                         throw new FormatException("关卡得分不合法");
                 }
@@ -135,6 +142,20 @@ namespace Othello.Basic {
                     Stage=stage, Score=scoreHalf/2m, TotalScore=total+totalHalf/2m,
                     Losses=losses, RemainingMs=remaining, BlackRemainingMs=blackRemaining,WhiteRemainingMs=whiteRemaining,
                     ElapsedMs=elapsed, Edited=edited==1, Result=(GameResult)result, LimitSeconds=limit };
+                if(actions) {
+                    uint undo=Number(f[24]), action=Number(f[25]), square=Number(f[26]);
+                    uint before=Number(f[27]), after=Number(f[28]);
+                    if(undo>1 || (undo!=0 && (state.Standby || status==1)) || action>2 ||
+                        (action==1 ? edited==0 || phase!=2 || square<1 || square>64 || before>2 ||
+                            after>2 || before==after || cells[(int)square-1]!='0'+after :
+                            square!=0 || before!=0 || after!=0))
+                        throw new FormatException("棋盘操作字段不合法");
+                    state.Match.CanUndo=undo!=0;
+                    state.Match.Action=(BoardAction)action;
+                    state.Match.EditSquare=(int)square;
+                    state.Match.EditBefore=(int)before;
+                    state.Match.EditAfter=(int)after;
+                }
             }
             return state;
         }

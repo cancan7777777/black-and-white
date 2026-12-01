@@ -99,13 +99,34 @@ namespace Othello.Basic {
             int index=games.SelectedIndex;
             if(index<0) return;
             GameRecord game=records[index];
-            board.Board=game.Frames[step.Value].ToBoard(); board.Invalidate();
+            var displayed=game.Frames[step.Value];
+            board.Board=displayed.ToBoard();
+            board.Row=board.Column=-1;
             previous.Enabled=step.Value>0;
             next.Enabled=step.Value<step.Maximum;
             analyze.Enabled=GameArchive.IsSettled(game.Result) && game.Frames[game.Frames.Count-1].Status==1;
             frame.Text=string.Format("{0}/{1} · 黑 {2} 白 {3} · {4}",step.Value+1,game.Frames.Count,board.Board.Black,board.Board.White,
                 game.Complete?"开局至终局":"连接期间记录，可能缺少步骤");
+            int square=displayed.EditSquare-1, before=displayed.EditBefore, after=displayed.EditAfter;
+            if(displayed.Action==BoardAction.None && game.Edited && step.Value>0) {
+                var previousFrame=game.Frames[step.Value-1];
+                if(displayed.Revision==previousFrame.Revision+1) {
+                    for(int i=0;i<64;i++) {
+                        if(displayed.Cells[i]==previousFrame.Cells[i]) continue;
+                        if(square>=0) { square=-1;break; }
+                        square=i;before=previousFrame.Cells[i]-'0';after=displayed.Cells[i]-'0';
+                    }
+                }
+            }
+            if(displayed.Action==BoardAction.Undo) frame.Text+=" · 悔棋";
+            else if(square>=0 && square<64 && before>=0 && before<=2 && after>=0 && after<=2) {
+                board.Column=square%8;board.Row=square/8;
+                string[] pieces={"空","黑棋","白棋"};
+                frame.Text=string.Format("{0}/{1} · 编辑 {2}{3}  {4} → {5}",step.Value+1,game.Frames.Count,
+                    (char)('A'+board.Column),board.Row+1,pieces[before],pieces[after]);
+            }
             if(step.Value==step.Maximum) frame.Text+=" · "+GameArchive.Outcome(game);
+            board.Invalidate();
         }
         IEnumerable<GameRecord> SourceRecords() {
             return records.Where(record=>record.Simulated==(source.SelectedIndex==1));
