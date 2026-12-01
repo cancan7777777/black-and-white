@@ -145,9 +145,14 @@ static void scan_keyboard(uint32_t now)
     if (scan_row) return;
     mask = scan_mask; scan_mask = 0u;
     if (mask != candidate_mask) { candidate_mask = mask; candidate_at = now; }
-    if ((uint32_t)(now - candidate_at) < APP_KEY_DEBOUNCE_MS || mask == stable_mask) return;
+    if ((uint32_t)(now - candidate_at) < APP_KEY_DEBOUNCE_MS) return;
+    if (!mask) {
+        stable_mask = 0u;
+        key_locked = 0u;
+        return;
+    }
+    if (mask == stable_mask) return;
     stable_mask = mask;
-    if (!mask) { key_locked = 0u; return; }
     if (key_locked) return;
     key_locked = 1u; /* A single press or a chord requires a complete release next. */
     if (mask & (uint16_t)(mask - 1u)) return;
@@ -286,7 +291,8 @@ void AppPlatform_Init(void)
     tx_head = tx_tail = tx_active = 0u;
     rx_fault = 0u; rx_rearm = 1u;
     line_length = 0u; drop_line = 0u; key_event = 0;
-    scan_row = key_locked = 0u;
+    scan_row = 0u;
+    key_locked = 1u; /* Require a debounced release before the first press after reset. */
     scan_mask = candidate_mask = stable_mask = 0u;
     scan_at = candidate_at = HAL_GetTick();
     memset(&diagnostics, 0, sizeof(diagnostics));
