@@ -4,6 +4,7 @@ using System.Globalization;
 
 namespace Othello.Basic {
     public sealed class HostSession : IDisposable {
+        internal const string DualClocksRequired="计时需要双钟固件，请更新下位机";
         enum RequestKind { Command, Refresh, Poll }
         ITransport transport;
         readonly LineBuffer lines=new LineBuffer();
@@ -80,6 +81,7 @@ namespace Othello.Basic {
         public void Refresh() { Request(syncCommand+",{seq}",RequestKind.Refresh); }
         public void Move(int row,int col) {
             RequireSynchronized();
+            if(State.Match!=null && State.Match.LegacyTimedMode) throw new InvalidOperationException(DualClocksRequired);
             if(State.Status!=0) throw new InvalidOperationException("本局已结束");
             if(State.Match!=null && State.Match.Phase!=GamePhase.Running) throw new InvalidOperationException("当前状态不能落子");
             if(State.ComputerTurn || State.ExternalAiTurn) throw new InvalidOperationException("请等待电脑走白");
@@ -104,6 +106,11 @@ namespace Othello.Basic {
         }
         public void Control(GameControl command, GameMode mode=GameMode.Casual, int limitSeconds=0) {
             RequireAdvanced();
+            bool startsTimed=command==GameControl.Mode && mode==GameMode.Timed;
+            bool continuesLegacy=State.Match.LegacyTimedMode &&
+                (command==GameControl.Start || command==GameControl.Restart || command==GameControl.Resume || command==GameControl.Edit);
+            if((startsTimed && !State.Match.HasDualClocks) || continuesLegacy)
+                throw new InvalidOperationException(DualClocksRequired);
             if(command==GameControl.Mode && mode==GameMode.Challenge && !computerSupported)
                 throw new InvalidOperationException("当前固件未提供人机闯关，请核对烧录版本");
             if(command==GameControl.Mode && mode==GameMode.Ai && !SupportsKeyboardAi)
@@ -116,6 +123,7 @@ namespace Othello.Basic {
         }
         public void Edit(int row,int col,int piece) {
             RequireAdvanced();
+            if(State.Match.LegacyTimedMode) throw new InvalidOperationException(DualClocksRequired);
             CheckCoordinates(row,col);
             if(piece<0||piece>2) throw new ArgumentOutOfRangeException("piece");
             Request(string.Format(CultureInfo.InvariantCulture,"@EDIT,{{seq}},{0},{1},{2},{3}",State.Revision,row,col,piece));
@@ -199,6 +207,8 @@ namespace Othello.Basic {
                             Message="模式未生效 · 请求 "+requestedName+"，板端为 "+(state.Standby?"待机":actualName);
                         else if(acknowledgedMode.Value==GameMode.Challenge && !state.ComputerOpponent)
                             Message="板端未确认人机闯关，请核对固件版本";
+                        else if(state.Match.LegacyTimedMode)
+                            Message=DualClocksRequired;
                         else Message="已切换 · "+(state.ComputerOpponent && acknowledgedMode.Value==GameMode.Challenge?"闯关（人机）":actualName);
                         AddLog(Message);
                     } else if(announce) Message=Describe(state);
@@ -244,6 +254,7 @@ namespace Othello.Basic {
                     }
                     case GameResult.Exit: return "已结束退出，本局不计分";
                 }
+                if(state.Match.LegacyTimedMode) return DualClocksRequired;
                 if(state.Match.Phase==GamePhase.Paused) return "已暂停";
                 if(state.Match.Phase==GamePhase.Editing) return "正在编辑棋盘，普通落子已暂停";
             }

@@ -22,6 +22,8 @@ namespace Othello.Basic {
         public uint RemainingMs { get; internal set; }
         public uint? BlackRemainingMs { get; internal set; }
         public uint? WhiteRemainingMs { get; internal set; }
+        internal bool HasDualClocks { get { return BlackRemainingMs.HasValue && WhiteRemainingMs.HasValue; } }
+        internal bool LegacyTimedMode { get { return Mode==GameMode.Timed && !HasDualClocks; } }
         internal int TimeoutSide { get; set; }
         public uint ElapsedMs { get; internal set; }
         public uint LimitSeconds { get; internal set; }
