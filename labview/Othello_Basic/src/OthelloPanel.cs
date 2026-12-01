@@ -19,6 +19,9 @@ namespace Othello.Basic {
             DoubleBuffered=true;
             BackColor=Color.FromArgb(17,55,47);
             MinimumSize=new Size(320,320);
+            SetStyle(ControlStyles.Selectable,true);
+            TabStop=true;
+            AccessibleName="黑白棋棋盘";
         }
         RectangleF BoardBounds() {
             float side=Math.Max(0,Math.Min(ClientSize.Width,ClientSize.Height)-58);
@@ -63,13 +66,43 @@ namespace Othello.Basic {
             if(Row>=0 && Row<8 && Column>=0 && Column<8)
                 using(Pen selected=new Pen(Color.FromArgb(245,192,74),3))
                     e.Graphics.DrawRectangle(selected,area.Left+Column*cell+3,area.Top+Row*cell+3,cell-6,cell-6);
+            if(Focused) ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(ClientRectangle,-4,-4),
+                Color.White,BackColor);
         }
         protected override void OnMouseDown(MouseEventArgs e) {
             base.OnMouseDown(e); RectangleF area=BoardBounds();
             if(!area.Contains(e.Location)) return;
             int row=(int)((e.Y-area.Top)/(area.Height/8)),col=(int)((e.X-area.Left)/(area.Width/8));
             if(row<0||row>7||col<0||col>7) return;
-            Row=row;Column=col;Invalidate();if(Selected!=null) Selected(row,col);
+            Focus();
+            SelectSquare(row,col);
+        }
+        protected override bool IsInputKey(Keys keyData) {
+            switch(keyData) {
+                case Keys.Up: case Keys.Down: case Keys.Left: case Keys.Right: case Keys.Enter:
+                    return true;
+                default: return base.IsInputKey(keyData);
+            }
+        }
+        protected override void OnKeyDown(KeyEventArgs e) {
+            base.OnKeyDown(e);
+            if(e.Handled || e.Modifiers!=Keys.None) return;
+            int row=Row,col=Column;
+            switch(e.KeyCode) {
+                case Keys.Up: row=Math.Max(0,row-1);break;
+                case Keys.Down: row=Math.Min(7,row+1);break;
+                case Keys.Left: col=Math.Max(0,col-1);break;
+                case Keys.Right: col=Math.Min(7,col+1);break;
+                default: return;
+            }
+            SelectSquare(row,col);
+            e.SuppressKeyPress=true;
+        }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+        void SelectSquare(int row,int col) {
+            Row=row;Column=col;Invalidate();
+            if(Selected!=null) Selected(row,col);
         }
     }
     public sealed class OthelloPanel : UserControl {
@@ -115,6 +148,7 @@ namespace Othello.Basic {
         readonly RowStyle aiOutlookRow=new RowStyle(SizeType.Absolute,0),aiRatesRow=new RowStyle(SizeType.Absolute,0);
         readonly Label limitLabel=Label("时长 (s)");
         readonly TextBox log=new TextBox();
+        readonly TextBox projectMembers=new TextBox { Name="projectMembers",AccessibleName="项目成员",MaxLength=120 };
         readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
         volatile bool stopped=true;
         bool connecting,active;
@@ -191,7 +225,7 @@ namespace Othello.Basic {
             grid.Controls.Add(input,column,1);
         }
         void Build() {
-            var layout=Grid(1,62,78,60,0);
+            var layout=Grid(1,68,76,56,0);
             layout.Padding=new Padding(12);
             Controls.Add(layout);
 
@@ -199,22 +233,46 @@ namespace Othello.Basic {
             title.BackColor=Color.FromArgb(17,55,47);
             title.Padding=new Padding(17,0,17,0);
             title.Margin=new Padding(0,0,0,8);
-            title.ColumnStyles[0].Width=58;title.ColumnStyles[1].Width=42;
-            title.Controls.Add(new Label { Text="黑白棋 / OTHELLO",Dock=DockStyle.Fill,
-                TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font.FontFamily,19,FontStyle.Bold),
+            title.ColumnStyles[0].Width=63;title.ColumnStyles[1].Width=37;
+            title.Controls.Add(new Label { Text="智能黑白棋对弈系统",Dock=DockStyle.Fill,
+                TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font.FontFamily,17,FontStyle.Bold),
                 ForeColor=Color.White },0,0);
+            var headerDetails=Grid(1,24,0);
+            headerDetails.Padding=new Padding(8,3,0,4);
             connection.Dock=DockStyle.Fill;
             connection.Font=new Font(Font,FontStyle.Bold);
             connection.TextAlign=ContentAlignment.MiddleRight;
-            title.Controls.Add(connection,1,0);
+            connection.Margin=Padding.Empty;
+            headerDetails.Controls.Add(connection,0,0);
+            var members=Grid(2,0);
+            members.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,80);
+            var membersLabel=Label("项目成员");
+            membersLabel.ForeColor=Color.FromArgb(214,234,226);
+            membersLabel.Margin=new Padding(0,0,4,0);
+            projectMembers.Dock=DockStyle.Fill;
+            projectMembers.Margin=new Padding(0,3,0,0);
+            projectMembers.BorderStyle=BorderStyle.FixedSingle;
+            projectMembers.BackColor=Tint;
+            projectMembers.ForeColor=Ink;
+            members.Controls.Add(membersLabel,0,0);members.Controls.Add(projectMembers,1,0);
+            headerDetails.Controls.Add(members,0,1);
+            title.Controls.Add(headerDetails,1,0);
             layout.Controls.Add(title,0,0);
 
             layout.Controls.Add(BuildConnectionControls(),0,1);
             layout.Controls.Add(BuildGameControls(),0,2);
             var body=Grid(2,0);
             body.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,338);
-            board.Dock=DockStyle.Fill;board.Margin=new Padding(0,0,10,0);
-            body.Controls.Add(board,0,0);
+            var boardArea=Grid(1,0,24);
+            boardArea.Margin=new Padding(0,0,10,0);
+            boardArea.BackColor=board.BackColor;
+            board.Dock=DockStyle.Fill;board.Margin=Padding.Empty;
+            boardArea.Controls.Add(board,0,0);
+            boardArea.Controls.Add(new Label {
+                Dock=DockStyle.Fill,Margin=Padding.Empty,TextAlign=ContentAlignment.MiddleCenter,
+                ForeColor=Color.FromArgb(214,234,226),Text="棋盘快捷键  ·  方向键选格    Enter 确认    Ctrl+Z 悔棋"
+            },0,1);
+            body.Controls.Add(boardArea,0,0);
             body.Controls.Add(BuildSidebar(),1,0);
             layout.Controls.Add(body,0,3);
         }
@@ -300,23 +358,35 @@ namespace Othello.Basic {
             status.TextAlign=ContentAlignment.MiddleLeft;
             sidebar.Controls.Add(status,0,4);
 
-            var coordinates=Grid(3,19,0);
-            coordinates.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,58);
-            coordinates.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,58);
+            var coordinates=Grid(4,19,0);
+            coordinates.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,50);
+            coordinates.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,50);
+            coordinates.ColumnStyles[3]=new ColumnStyle(SizeType.Absolute,74);
             row.Minimum=col.Minimum=1;row.Maximum=col.Maximum=8;row.Value=3;col.Value=4;
             AddField(coordinates,0,"行",row);AddField(coordinates,1,"列",col);
             row.ValueChanged+=delegate { board.Row=(int)row.Value-1;board.Invalidate(); };col.ValueChanged+=delegate { board.Column=(int)col.Value-1;board.Invalidate(); };
             board.Selected+=delegate(int r,int c) { row.Value=r+1;col.Value=c+1; };
             Button(move,"确认落子",delegate { Safe(delegate { session.Move((int)row.Value-1,(int)col.Value-1); }); },true);
+            Button(undo,"悔棋",delegate { Command(GameControl.Undo); });
             coordinates.Controls.Add(move,2,0);coordinates.SetRowSpan(move,2);
+            coordinates.Controls.Add(undo,3,0);coordinates.SetRowSpan(undo,2);
             sidebar.Controls.Add(coordinates,0,5);
 
-            var editTools=Grid(2,0);
-            editTools.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,116);
+            var editTools=Grid(3,0);
+            editTools.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,100);
+            editTools.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,74);
+            Button(toggleEdit,"开启编辑",delegate { Command(GameControl.Edit); });
             Combo(piece,new[]{"空格","黑棋","白棋"},1);
             piece.Dock=DockStyle.Fill;piece.Margin=new Padding(4,10,4,0);
             Button(editCell,"编辑选中格",delegate { Safe(delegate { session.Edit((int)row.Value-1,(int)col.Value-1,piece.SelectedIndex); }); });
-            editTools.Controls.Add(piece,0,0);editTools.Controls.Add(editCell,1,0);sidebar.Controls.Add(editTools,0,6);
+            editTools.Controls.Add(toggleEdit,0,0);editTools.Controls.Add(piece,1,0);
+            editTools.Controls.Add(editCell,2,0);sidebar.Controls.Add(editTools,0,6);
+            board.KeyDown+=delegate(object sender,KeyEventArgs e) {
+                if(e.KeyData==Keys.Enter) (editCell.Enabled?editCell:move).PerformClick();
+                else if(e.KeyData==(Keys.Control|Keys.Z)) undo.PerformClick();
+                else return;
+                e.SuppressKeyPress=true;
+            };
             log.Multiline=true;log.ReadOnly=true;log.ScrollBars=ScrollBars.Vertical;log.Dock=DockStyle.Fill;
             log.Font=new Font("Consolas",9);log.BackColor=Tint;log.BorderStyle=BorderStyle.FixedSingle;
             sidebar.Controls.Add(logTitle,0,7);sidebar.Controls.Add(log,0,8);
@@ -324,17 +394,21 @@ namespace Othello.Basic {
             return sidebar;
         }
         Control BuildGameControls() {
-            var actions=Grid(10,0);
-            actions.BackColor=Color.White;
-            actions.Padding=new Padding(8,2,8,2);
+            var actions=Grid(2,0);
+            actions.ColumnStyles[0].Width=60;actions.ColumnStyles[1].Width=40;
             actions.Margin=new Padding(0,0,0,8);
+            var matchActions=Grid(5,0);
+            matchActions.BackColor=Color.White;
+            matchActions.Margin=new Padding(0,0,8,0);
+            matchActions.Padding=new Padding(6,2,6,2);
+            var utilities=Grid(3,0);
+            utilities.BackColor=Color.White;
+            utilities.Padding=new Padding(6,2,6,2);
             Button(startGame,"开始",delegate { Command(GameControl.Start); });
             Button(pauseGame,"暂停",delegate { Command(GameControl.Pause); });
             Button(resumeGame,"继续",delegate { Command(GameControl.Resume); });
             Button(endGame,"结束对局",delegate { Command(GameControl.End); });
             Button(restartGame,"重开本局",delegate { Command(GameControl.Restart); });
-            Button(undo,"悔棋",delegate { Command(GameControl.Undo); });
-            Button(toggleEdit,"开启编辑",delegate { Command(GameControl.Edit); });
             Button(history,"回放与排行",delegate { Safe(delegate { using(var window=new ArchiveWindow(archive,ReadEgaroucidPath)) window.ShowDialog(this); }); });
             Button(aiSettings,"AI 设置",delegate { Safe(SelectEgaroucid); });
             liveOdds.FlatAppearance.BorderColor=Color.FromArgb(193,209,202);
@@ -344,7 +418,9 @@ namespace Othello.Basic {
                 liveOdds.Text=liveOdds.Checked?"关闭实时胜率":"开启实时胜率";
                 Render(); TickLiveOdds();
             };
-            actions.Controls.AddRange(new Control[]{startGame,pauseGame,resumeGame,endGame,restartGame,undo,toggleEdit,history,aiSettings,liveOdds});
+            matchActions.Controls.AddRange(new Control[]{startGame,pauseGame,resumeGame,restartGame,endGame});
+            utilities.Controls.AddRange(new Control[]{history,aiSettings,liveOdds});
+            actions.Controls.Add(matchActions,0,0);actions.Controls.Add(utilities,1,0);
             return actions;
         }
         void UpdateModeInput() {
