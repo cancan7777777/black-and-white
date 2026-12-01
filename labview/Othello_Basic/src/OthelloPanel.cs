@@ -234,7 +234,7 @@ namespace Othello.Basic {
             title.Padding=new Padding(17,0,17,0);
             title.Margin=new Padding(0,0,0,8);
             title.ColumnStyles[0].Width=63;title.ColumnStyles[1].Width=37;
-            title.Controls.Add(new Label { Text="基于 STM32 与 LabVIEW 的智能黑白棋对弈系统",Dock=DockStyle.Fill,
+            title.Controls.Add(new Label { Text="智能黑白棋对弈系统",Dock=DockStyle.Fill,
                 TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font.FontFamily,17,FontStyle.Bold),
                 ForeColor=Color.White },0,0);
             var headerDetails=Grid(1,24,0);

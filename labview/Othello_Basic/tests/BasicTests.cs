@@ -73,7 +73,7 @@ class BasicTests {
             Check(undo.Parent==move.Parent && undo.Left>move.Left && undo.Height>=40,
                 "undo is a large button beside the move action");
             Check(members!=null && !members.ReadOnly && members.Text=="" && members.Width>=160 &&
-                FindControl<Label>(panel,l=>l.Text.Contains("基于 STM32 与 LabVIEW 的智能黑白棋对弈系统"))!=null,
+                FindControl<Label>(panel,l=>l.Text=="智能黑白棋对弈系统")!=null,
                 "header shows the project name and leaves a usable blank member field");
             members.Text="演示成员";
             Check(panel.ClientRectangle.Contains(panel.RectangleToClient(finish.Parent.RectangleToScreen(finish.Bounds))),
