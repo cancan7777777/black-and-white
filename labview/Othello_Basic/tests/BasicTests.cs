@@ -504,8 +504,12 @@ class BasicTests {
             try { host.Control(GameControl.Mode,GameMode.Challenge,180); }
             catch(InvalidOperationException error) { unsupported=error.Message.Contains("未提供人机闯关"); }
             Check(unsupported && oldAdvanced.Last==sent,"an old two-player firmware cannot silently accept computer challenge");
-            host.Control(GameControl.Mode,GameMode.Timed,180);
-            Check(oldAdvanced.Last.StartsWith("@CTL,2,1,MODE,2,180,"),"preserve the older firmware's timed mode");
+            bool missingClocks=false;
+            try { host.Control(GameControl.Mode,GameMode.Timed,180); }
+            catch(InvalidOperationException error) { missingClocks=error.Message==HostSession.DualClocksRequired; }
+            Check(missingClocks && oldAdvanced.Last==sent,"an old one-clock firmware cannot silently start a timed game");
+            host.Control(GameControl.Mode,GameMode.Casual,180);
+            Check(oldAdvanced.Last.StartsWith("@CTL,2,1,MODE,0,180,"),"preserve older firmware's ordinary mode");
         }
         using(var host=new HostSession()) {
             var restarted=new FakeTransport();
@@ -638,6 +642,17 @@ class BasicTests {
                 "a timed settlement archives both clocks");
             Check(timed!=null && GameArchive.Outcome(timed)=="白棋胜",
                 "the archived timed round keeps the timeout loser even though black holds more discs");
+            var modes=FindControl<ComboBox>(panel,c=>c.Items.Contains("计时"));
+            var apply=FindControl<Button>(panel,b=>b.Text=="设定模式");
+            var restart=FindControl<Button>(panel,b=>b.Text=="重开本局");
+            modes.SelectedItem="计时";
+            apply.PerformClick();
+            Check(serial.Last.StartsWith("@CTL,10,5,MODE,2,180,"),"serial board with confirmed dual clocks accepts timed mode");
+            serial.Inject(Protocol.Frame("@GAME5,10,6,1,0,2,2,"+InitialBoard()+",2,0,3,0,0,180000,0,0,0,180,0,4,0"));
+            WaitForPanel(()=>clock.Text==HostSession.DualClocksRequired && !move.Enabled && !restart.Enabled,
+                "a one-clock reply is incompatible even if the mode field says timed");
+            Check(apply.Enabled && FindControl<Label>(panel,l=>l.Text.StartsWith("旧固件共用计时"))==null &&
+                !log.Text.Contains("已切换 · 计时"),"legacy reply explains the upgrade without presenting a shared clock");
         }
         } finally {
             if(Directory.Exists(archiveFolder)) {

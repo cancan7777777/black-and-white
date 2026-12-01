@@ -601,6 +601,7 @@ namespace Othello.Basic {
             bool realSerial=mode.SelectedIndex==1;
             BoardState state=session.State;
             MatchState match=state==null?null:state.Match;
+            bool legacyTimed=match!=null && match.LegacyTimedMode;
             bool aiMode=InEgaroucidMode(state);
             if(state==null) archive.ResetConnection();
             string archiveError=null;
@@ -611,17 +612,19 @@ namespace Othello.Basic {
             ports.Enabled=baud.Enabled=bits.Enabled=parity.Enabled=stops.Enabled=mode.Enabled&&realSerial;
             connect.Enabled=active&&!connected&&!connecting;disconnect.Enabled=active&&(connected||connecting);refresh.Enabled=active&&connected&&!session.Waiting;
             bool egaroucidTurn=EgaroucidTurn(state);
-            move.Enabled=active&&synced&&!session.Waiting&&state.Status==0&&!state.ComputerTurn&&!egaroucidTurn&&
+            move.Enabled=active&&synced&&!session.Waiting&&!legacyTimed&&state.Status==0&&!state.ComputerTurn&&!egaroucidTurn&&
                 (match==null||match.Phase==GamePhase.Running);
             finish.Enabled=active;history.Enabled=active;aiSettings.Enabled=active;
             liveOdds.Enabled=active&&aiMode;
             bool ready=active&&synced&&!session.Waiting&&match!=null&&!state.Standby;
-            startGame.Enabled=ready&&match.Phase==GamePhase.Finished;
+            startGame.Enabled=ready&&!legacyTimed&&match.Phase==GamePhase.Finished;
             pauseGame.Enabled=ready&&match.Phase==GamePhase.Running;
-            resumeGame.Enabled=ready&&match.Phase==GamePhase.Paused;
-            endGame.Enabled=toggleEdit.Enabled=ready&&match.Phase!=GamePhase.Finished;
-            restartGame.Enabled=applyMode.Enabled=gameMode.Enabled=limit.Enabled=ready;
-            editCell.Enabled=piece.Enabled=ready&&match.Phase==GamePhase.Editing;
+            resumeGame.Enabled=ready&&!legacyTimed&&match.Phase==GamePhase.Paused;
+            endGame.Enabled=ready&&match.Phase!=GamePhase.Finished;
+            toggleEdit.Enabled=endGame.Enabled&&!legacyTimed;
+            restartGame.Enabled=ready&&!legacyTimed;
+            applyMode.Enabled=gameMode.Enabled=limit.Enabled=ready;
+            editCell.Enabled=piece.Enabled=ready&&!legacyTimed&&match.Phase==GamePhase.Editing;
             toggleEdit.Text=match!=null&&match.Phase==GamePhase.Editing?"退出编辑":"开启编辑";
             string source=realSerial?ports.Text:"离线模拟";
             connection.Text=!active?"请运行 Main.vi":connecting?"正在打开 "+source+"…":
@@ -654,9 +657,9 @@ namespace Othello.Basic {
             bool timed=match!=null&&match.Mode==GameMode.Timed;
             int clockHeight=timed?24:0;
             if(clockRow.Height!=clockHeight) clockRow.Height=clockHeight;
-            string timeText=!timed?"":match.BlackRemainingMs.HasValue&&match.WhiteRemainingMs.HasValue?
+            string timeText=!timed?"":match.HasDualClocks?
                 "黑棋 "+ClockText(match.BlackRemainingMs.Value)+"    白棋 "+ClockText(match.WhiteRemainingMs.Value):
-                "旧固件共用计时 "+ClockText(match.RemainingMs);
+                HostSession.DualClocksRequired;
             if(clock.Text!=timeText) clock.Text=timeText;
             scoring.Text=match==null?"本局 — 分  总分 — 分":modeTitle+
                 stage+(timed||aiMode?" · ":Environment.NewLine)+scoreLabel+" "+match.Score.ToString("0.#")+" 分  总分 "+match.TotalScore.ToString("0.#")+" 分"+
