@@ -448,7 +448,29 @@ class BasicTests {
                 serial.Inject(Protocol.Frame("@GAME7,0,3,1,0,2,2,"+InitialBoard()+",0,0,2,0,0,0,0,0,0,180,0,4,0,0,0,0"));
                 WaitForPanel(()=>!board.Board.Standby && board.Board.Cells==InitialBoard() && move.Enabled && apply.Enabled,
                     "the S4 opening broadcast unlocks the host controls and shows the starting pieces");
-                serial.Inject(Protocol.Frame("@GAME7,0,4,0,1,2,2,"+InitialBoard()+",0,3,2,0,0,0,0,0,3,180,0,0,0,0,0,1"));
+                FindControl<ComboBox>(panel,c=>c.Items.Contains("闯关")).SelectedItem="闯关";
+                apply.PerformClick();
+                Check(serial.Last.StartsWith("@CTL,2,3,MODE,1,180,"),"challenge selection transmits the mode and S4 board revision");
+                serial.Inject(Protocol.Frame("@GAME7,2,3,1,0,2,2,"+InitialBoard()+",0,0,2,0,0,0,0,0,0,180,0,4,0,0,0,0"));
+                WaitForPanel(()=>apply.Enabled && FindControl<Label>(panel,l=>l.Text.Contains("模式未生效")&&l.Text.Contains("普通"))!=null,
+                    "an ordinary-mode acknowledgement is reported as a failed challenge request");
+                apply.PerformClick();
+                Check(serial.Last.StartsWith("@CTL,3,3,MODE,1,180,"),"the retained challenge selection can be sent again");
+                serial.Inject(Protocol.Frame("@GAME7,3,4,1,0,2,2,"+InitialBoard()+",1,0,3,0,0,0,0,0,0,180,1,2,0,0,0,0"));
+                WaitForPanel(()=>board.Board.ComputerOpponent && board.Board.Match.Stage==1 &&
+                    FindControl<Label>(panel,l=>l.Text=="已切换 · 闯关（人机）")!=null,
+                    "the host confirms the actual board mode and reports computer challenge");
+                move.PerformClick();
+                char[] blackMove=InitialBoard().ToCharArray();
+                blackMove[19]=blackMove[27]='1';
+                serial.Inject(Protocol.Frame("@GAME7,4,5,2,0,4,1,"+new string(blackMove)+",1,0,3,0,0,0,0,0,0,180,1,4,0,0,0,0"));
+                WaitForPanel(()=>board.Board.ComputerTurn && !move.Enabled,"the host reserves white for the board computer");
+                char[] whiteMove=(char[])blackMove.Clone();
+                whiteMove[18]=whiteMove[27]='2';
+                serial.Inject(Protocol.Frame("@GAME7,0,6,1,0,3,3,"+new string(whiteMove)+",1,0,3,0,0,0,250,0,0,180,1,3,0,0,0,0"));
+                WaitForPanel(()=>board.Board.Turn==1 && board.Board.White==3 && move.Enabled,
+                    "the board computer's reply returns control to black");
+                serial.Inject(Protocol.Frame("@GAME7,0,7,0,1,3,3,"+new string(whiteMove)+",1,3,3,0,0,0,250,0,3,180,1,0,0,0,0,1"));
                 WaitForPanel(()=>board.Board.Standby && !move.Enabled && !start.Enabled,"an S4 shutdown returns the host to standby");
             }
         } finally {
@@ -472,6 +494,37 @@ class BasicTests {
             legacy.Inject(State(8,1,InitialBoard(),1,0,2,2));
             host.Move(2,3);
             Check(legacy.Last.StartsWith("@MOVE,9,"),"legacy host move format preserved");
+        }
+        using(var host=new HostSession()) {
+            var oldAdvanced=new FakeTransport();
+            host.Connect(oldAdvanced);
+            oldAdvanced.Inject(Protocol.Frame("@GAME,1,1,1,0,2,2,"+InitialBoard()+",0,0,1,0,0,0,0,0,0,180"));
+            string sent=oldAdvanced.Last;
+            bool unsupported=false;
+            try { host.Control(GameControl.Mode,GameMode.Challenge,180); }
+            catch(InvalidOperationException error) { unsupported=error.Message.Contains("未提供人机闯关"); }
+            Check(unsupported && oldAdvanced.Last==sent,"an old two-player firmware cannot silently accept computer challenge");
+            host.Control(GameControl.Mode,GameMode.Timed,180);
+            Check(oldAdvanced.Last.StartsWith("@CTL,2,1,MODE,2,180,"),"preserve the older firmware's timed mode");
+        }
+        using(var host=new HostSession()) {
+            var restarted=new FakeTransport();
+            host.Connect(restarted);
+            restarted.Inject(Protocol.Frame("@GAME7,1,290,1,0,2,2,"+InitialBoard()+",0,0,22,0,0,0,0,0,0,180,0,4,0,0,0,0"));
+            host.Control(GameControl.Mode,GameMode.Challenge,180);
+            restarted.Inject(State(0,2,new string('0',64),0,1,0,0));
+            Check(!host.Synchronized && restarted.Last.StartsWith("@SYNC7,3,"),
+                "a reset while connected discards the old command and renegotiates the board");
+            restarted.Inject(Protocol.Frame("@ERROR,2,STALE"));
+            Check(host.Waiting,"a stale reply from before reset cannot cancel the new synchronization");
+            restarted.Inject(Protocol.Frame("@GAME7,3,2,0,1,0,0,"+new string('0',64)+",0,3,1,0,0,0,0,0,3,180,0,0,0,0,0,1"));
+            Check(host.Synchronized && host.State.Standby,"a lower board revision is accepted after renegotiation");
+            restarted.Inject(Protocol.Frame("@GAME7,0,3,1,0,2,2,"+InitialBoard()+",0,0,2,0,0,0,0,0,0,180,0,4,0,0,0,0"));
+            host.Control(GameControl.Mode,GameMode.Challenge,180);
+            Check(restarted.Last.StartsWith("@CTL,4,3,MODE,1,180,"),"the first mode request after S4 uses the new revision");
+            restarted.Inject(Protocol.Frame("@GAME7,4,4,1,0,2,2,"+InitialBoard()+",1,0,3,0,0,0,0,0,0,180,1,2,0,0,0,0"));
+            Check(host.State.ComputerOpponent && host.State.Match.ActiveMode==GameMode.Challenge,
+                "serial challenge works on the first attempt after reset synchronization");
         }
         using(var host=new HostSession()) {
             host.Connect(new SimulatedTransport());
