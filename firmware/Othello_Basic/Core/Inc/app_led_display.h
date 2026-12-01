@@ -16,7 +16,12 @@ static inline uint32_t app_led_piece_color(uint8_t piece, uint8_t level)
 
 static inline uint32_t app_led_board_pixel(uint8_t piece, uint8_t selected, uint8_t turn)
 {
-    if (piece == OT_EMPTY && selected) return app_led_piece_color(turn, APP_LED_PREVIEW_LEVEL);
+    if (piece == OT_EMPTY && selected) {
+        uint32_t level = APP_LED_PREVIEW_LEVEL;
+        uint32_t green = (level / 2u) << 16;
+        if (turn == OT_BLACK) return green | (level << 8); /* Amber preview. */
+        if (turn == OT_WHITE) return green | level;       /* Blue preview. */
+    }
     return app_led_piece_color(piece, selected ? APP_LED_CURSOR_LEVEL : APP_LED_PIECE_LEVEL);
 }
 
