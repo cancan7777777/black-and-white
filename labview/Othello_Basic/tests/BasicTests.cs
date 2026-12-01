@@ -84,8 +84,9 @@ class BasicTests {
             connect.PerformClick();
             WaitForPanel(() => board.Board != null && move.Enabled, "panel connect displays a confirmed simulated board");
             Check(board.Board.Cells == InitialBoard(), "panel renders the initial game state");
-            Check(board.ShowHints && BoardView.CanPlace(board.Board.Cells, 19, 1) && !BoardView.CanPlace(board.Board.Cells, 0, 1),
-                "opening board displays legal move hints for black");
+            Check(board.ShowHints && BoardView.CountLegalMoves(board.Board)==4 &&
+                BoardView.CanPlace(board.Board.Cells, 19, 1) && !BoardView.CanPlace(board.Board.Cells, 0, 1),
+                "opening board displays four legal move hints for black");
             var keyDown=typeof(BoardView).GetMethod("OnKeyDown",System.Reflection.BindingFlags.Instance|
                 System.Reflection.BindingFlags.NonPublic);
             keyDown.Invoke(board,new object[]{new KeyEventArgs(Keys.Left)});
