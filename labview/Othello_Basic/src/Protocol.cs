@@ -34,6 +34,8 @@ namespace Othello.Basic {
         internal int EditSquare { get; set; }
         internal int EditBefore { get; set; }
         internal int EditAfter { get; set; }
+        internal int PlayerSide { get; set; }
+        internal bool HasPlayerSide { get; set; }
     }
     public sealed class BoardState {
         public uint Sequence { get; private set; }
@@ -46,9 +48,10 @@ namespace Othello.Basic {
         public MatchState Match { get; internal set; }
         public bool Standby { get; internal set; }
         public bool ComputerOpponent { get; internal set; }
-        public bool ComputerTurn { get { return ComputerOpponent && Turn==2 && Match.Phase==GamePhase.Running; } }
+        public int PlayerSide { get { return Match!=null && Match.PlayerSide==2?2:1; } }
+        public bool ComputerTurn { get { return ComputerOpponent && Turn==3-PlayerSide && Match.Phase==GamePhase.Running; } }
         public bool ExternalAiTurn { get { return Match!=null && Match.Mode==GameMode.ExternalAi &&
-            Match.Phase==GamePhase.Running && Status==0 && Turn==2; } }
+            Match.Phase==GamePhase.Running && Status==0 && Turn==3-PlayerSide; } }
         public BoardState(uint seq, uint revision, int turn, int status, int black, int white, string cells) {
             Sequence=seq; Revision=revision; Turn=turn; Status=status; Black=black; White=white; Cells=cells;
         }
@@ -93,7 +96,8 @@ namespace Othello.Basic {
         }
         public static BoardState ParseState(string[] f) {
             bool keyboardAi=f.Length==21 && f[0]=="@GAME4";
-            bool actions=f.Length==29 && f[0]=="@GAME8";
+            bool hasPlayerSide=f.Length==30 && f[0]=="@GAME9";
+            bool actions=hasPlayerSide || (f.Length==29 && f[0]=="@GAME8");
             bool standbyFormat=actions || (f.Length==24 && f[0]=="@GAME7");
             bool clocks=standbyFormat || (f.Length==23 && f[0]=="@GAME6");
             bool externalAi=clocks || (f.Length==21 && f[0]=="@GAME5");
@@ -115,10 +119,14 @@ namespace Othello.Basic {
                     remaining>limit*1000 || (mode!=2 && (remaining!=0 || result==2)) ||
                     (mode!=1 && (losses!=0 || result>3)) || (phase==3)!=(status==1) || (phase==3)!=(result!=0))
                     throw new FormatException("进阶状态不合法");
+                uint playerSide=hasPlayerSide?Number(f[29]):1;
+                if(playerSide!=1 && (playerSide!=2 || (mode!=1 && mode!=4)))
+                    throw new FormatException("玩家执棋颜色不合法");
+                uint playerDiscs=playerSide==2?white:black;
                 uint stage=0, scoreHalf=black*2, totalHalf=0;
                 if(staged) {
                     stage=Number(f[18]); scoreHalf=Number(f[19]); totalHalf=Number(f[20]);
-                    uint expectedScore=phase==3 && (result==3 || (!actions && edited==1)) ? 0 : black*(mode==1?stage:2);
+                    uint expectedScore=phase==3 && (result==3 || (!actions && edited==1)) ? 0 : playerDiscs*(mode==1?stage:2);
                     if((mode==1 ? stage<1 || stage>4 : stage!=0 || totalHalf!=0) || totalHalf>1 || scoreHalf!=expectedScore)
                         throw new FormatException("关卡得分不合法");
                 }
@@ -141,7 +149,8 @@ namespace Othello.Basic {
                 state.Match=new MatchState { Mode=roundMode, ActiveMode=activeMode, Phase=(GamePhase)phase, Round=round, Total=total,
                     Stage=stage, Score=scoreHalf/2m, TotalScore=total+totalHalf/2m,
                     Losses=losses, RemainingMs=remaining, BlackRemainingMs=blackRemaining,WhiteRemainingMs=whiteRemaining,
-                    ElapsedMs=elapsed, Edited=edited==1, Result=(GameResult)result, LimitSeconds=limit };
+                    ElapsedMs=elapsed, Edited=edited==1, Result=(GameResult)result, LimitSeconds=limit,
+                    PlayerSide=(int)playerSide, HasPlayerSide=hasPlayerSide };
                 if(actions) {
                     uint undo=Number(f[24]), action=Number(f[25]), square=Number(f[26]);
                     uint before=Number(f[27]), after=Number(f[28]);

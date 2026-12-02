@@ -15,7 +15,7 @@ typedef enum { OT_RUNNING, OT_PAUSED, OT_EDITING, OT_FINISHED } OtPhase;
 typedef enum { OT_RESULT_NONE, OT_RESULT_BOARD, OT_RESULT_TIME, OT_RESULT_EXIT,
                OT_RESULT_WIN, OT_RESULT_OVER } OtResult;
 typedef enum { OT_START, OT_PAUSE, OT_RESUME, OT_END, OT_RESTART,
-               OT_SET_MODE, OT_TOGGLE_EDIT, OT_UNDO } OtControl;
+               OT_SET_MODE, OT_TOGGLE_EDIT, OT_UNDO, OT_SIDE } OtControl;
 typedef enum { OT_ACTION_NONE, OT_ACTION_EDIT, OT_ACTION_UNDO } OtBoardAction;
 
 typedef struct {
@@ -30,7 +30,7 @@ typedef struct {
     OtResult result;
     uint32_t round, total, remaining_ms[2], elapsed_ms, clock_ms;
     uint16_t limit_seconds, computer_wait_ms;
-    uint8_t losses, edited, clock_seen, stage, total_half_point, standby;
+    uint8_t losses, edited, clock_seen, stage, total_half_point, standby, player_side;
     OtUndoPosition undo[OT_UNDO_CAPACITY];
     uint8_t undo_head, undo_count;
     OtBoardAction board_action;

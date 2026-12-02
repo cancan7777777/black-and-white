@@ -42,8 +42,10 @@ namespace Othello.Basic {
         public bool Edited { get; set; }
         public bool Simulated { get; set; }
         public bool Complete { get; set; }
+        [System.ComponentModel.DefaultValue(1)]
+        public int PlayerSide { get; set; }
         public List<ReplayFrame> Frames { get; set; }
-        public GameRecord() { Frames=new List<ReplayFrame>(); }
+        public GameRecord() { PlayerSide=1;Frames=new List<ReplayFrame>(); }
     }
 
     internal struct AiMatchStats {
@@ -69,14 +71,14 @@ namespace Othello.Basic {
             MatchState match=state.Match;
             GameMode mode=legacyAi?GameMode.ExternalAi:match.Mode;
             if(current==null || currentRound!=match.Round || state.Revision<lastRevision) {
-                if(saveOnModeChange && current!=null && current.Mode!=mode && previousMatch!=null &&
+                if(current!=null && (current.PlayerSide!=state.PlayerSide || (saveOnModeChange && current.Mode!=mode)) && previousMatch!=null &&
                     previousMatch.Phase!=GamePhase.Finished && (previousMatch.Edited || current.Frames.Any(frame=>frame.Black+frame.White>4))) {
                     SaveCurrent(previousMatch,GameResult.Exit);
                 }
                 if(match.Phase==GamePhase.Finished) return false;
                 currentRound=match.Round;
                 lastRevision=settledRound=0;
-                current=new GameRecord { Id=Guid.NewGuid().ToString("N"), Mode=mode, Simulated=simulated,
+                current=new GameRecord { Id=Guid.NewGuid().ToString("N"), Mode=mode, Simulated=simulated,PlayerSide=state.PlayerSide,
                     Complete=state.Black==2 && state.White==2 && state.Turn==1 && !match.Edited };
             }
             if(legacyAi) current.Mode=GameMode.ExternalAi;

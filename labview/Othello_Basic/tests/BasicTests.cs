@@ -365,14 +365,16 @@ class BasicTests {
             var move=FindControl<Button>(panel,b=>b.Text=="确认落子");
             var refresh=FindControl<Button>(panel,b=>b.Text=="刷新棋盘");
             var board=FindControl<BoardView>(panel,b=>true);
-            WaitForPanel(()=>serial.Last!=null && serial.Last.StartsWith("@SYNC8,1,"),"serial panel requests the current firmware protocol");
+            WaitForPanel(()=>serial.Last!=null && serial.Last.StartsWith("@SYNC9,1,"),"serial panel requests the current firmware protocol");
             serial.Inject(Protocol.Frame("@ERROR,1,COMMAND"));
-            WaitForPanel(()=>serial.Last.StartsWith("@SYNC7,2,"),"serial panel falls back to the standby protocol");
+            WaitForPanel(()=>serial.Last.StartsWith("@SYNC8,2,"),"serial panel falls back to the board action protocol");
             serial.Inject(Protocol.Frame("@ERROR,2,COMMAND"));
-            WaitForPanel(()=>serial.Last.StartsWith("@SYNC6,3,"),"serial panel falls back to the clock protocol");
+            WaitForPanel(()=>serial.Last.StartsWith("@SYNC7,3,"),"serial panel falls back to the standby protocol");
             serial.Inject(Protocol.Frame("@ERROR,3,COMMAND"));
-            WaitForPanel(()=>serial.Last.StartsWith("@SYNC5,4,"),"serial panel can fall back to the previous AI protocol");
-            serial.Inject(ExternalState(4,model.State));
+            WaitForPanel(()=>serial.Last.StartsWith("@SYNC6,4,"),"serial panel falls back to the clock protocol");
+            serial.Inject(Protocol.Frame("@ERROR,4,COMMAND"));
+            WaitForPanel(()=>serial.Last.StartsWith("@SYNC5,5,"),"serial panel can fall back to the previous AI protocol");
+            serial.Inject(ExternalState(5,model.State));
             WaitForPanel(()=>board.Board!=null && move.Enabled,"serial panel confirms the ordinary boot board");
 
             File.WriteAllText(EgaroucidEngine.ConfigPath,Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".exe"));
@@ -384,7 +386,7 @@ class BasicTests {
             serial.Inject(ExternalState(0,model.State));
             WaitForPanel(()=>board.Board.ExternalAiTurn && !move.Enabled &&
                 FindControl<Label>(panel,l=>l.Text.Contains("EN 未落子"))!=null,"without EN the physical white turn stays reserved");
-            Check(serial.Last.StartsWith("@SYNC5,4,") && board.Board.Revision==3,"missing engine sends no fallback move");
+            Check(serial.Last.StartsWith("@SYNC5,5,") && board.Board.Revision==3,"missing engine sends no fallback move");
             string blackMoveOdds=WaitForLiveOdds(panel,board.Board,"hardware black move updates live odds without EN");
             Check(openingOdds!=blackMoveOdds,"hardware opening and D3 have distinct displayed probabilities");
 
@@ -392,15 +394,15 @@ class BasicTests {
             FindControl<ComboBox>(panel,c=>c.Items.Contains("AI 对弈")).SelectedItem="AI 对弈";
             FindControl<NumericUpDown>(panel,n=>n.Maximum==60).Value=60;
             refresh.PerformClick();
-            serial.Inject(ExternalState(5,model.State));
-            WaitForPanel(()=>serial.Last.StartsWith("@AI,6,3,"),"real EN returns a versioned white move after the level-60 search times out",12000);
+            serial.Inject(ExternalState(6,model.State));
+            WaitForPanel(()=>serial.Last.StartsWith("@AI,7,3,"),"real EN returns a versioned white move after the level-60 search times out",12000);
             Check(FindControl<TextBox>(panel,t=>t.Multiline&&t.ReadOnly).Text.Contains("本手改用限时搜索"),
                 "the timed retry is automatic and recorded in the communication log");
             string[] command=Protocol.Fields(serial.Last);
             uint before=model.State.Revision;
             model.EngineMove((int)Protocol.Number(command[3]),(int)Protocol.Number(command[4]));
             Check(model.State.Revision!=before && model.State.Turn==1,"the real device state machine accepts the EN move");
-            serial.Inject(ExternalState(6,model.State));
+            serial.Inject(ExternalState(7,model.State));
             WaitForPanel(()=>board.Board.Turn==1 && board.Board.Black==3 && board.Board.White==3 && move.Enabled,
                 "the verified reply returns control to black");
             string whiteMoveOdds=WaitForLiveOdds(panel,board.Board,"hardware-confirmed EN reply updates live odds");
@@ -590,6 +592,7 @@ class BasicTests {
                     list.Items[0].SubItems[2].Text=="—","engine-free review retains odds while leaving suggestions blank");
                 review.Close();
             }
+            CheckWhiteEgaroucid(archive);
             CheckPhysicalEgaroucid(enginePath,archive);
         } finally {
             if(previousConfig!=null) File.WriteAllBytes(config,previousConfig);
@@ -614,12 +617,12 @@ class BasicTests {
                 var start=FindControl<Button>(panel,b=>b.Text=="开始");
                 var apply=FindControl<Button>(panel,b=>b.Name=="applyNewGame");
                 var board=FindControl<BoardView>(panel,b=>true);
-                WaitForPanel(()=>serial.Last!=null && serial.Last.StartsWith("@SYNC8,1,"),"the panel requests standby-aware synchronization");
+                WaitForPanel(()=>serial.Last!=null && serial.Last.StartsWith("@SYNC9,1,"),"the panel requests standby-aware synchronization");
                 serial.Inject(Protocol.Frame("@GAME7,1,2,0,1,0,0,"+new string('0',64)+",0,3,1,0,0,0,0,0,3,180,0,0,0,0,0,1"));
                 WaitForPanel(()=>board.Board!=null && board.Board.Standby && !move.Enabled && !start.Enabled && !apply.Enabled,
                     "the host confirms standby and disables game controls");
                 Check(FindControl<Label>(panel,l=>l.Text=="待机 · 按实体 S4 开局")!=null,"the host displays the hardware switch instruction");
-                Check(serial.Last.StartsWith("@SYNC8,"),"queued mode does not send a command while the board is in standby");
+                Check(serial.Last.StartsWith("@SYNC9,"),"queued mode does not send a command while the board is in standby");
                 serial.Inject(Protocol.Frame("@GAME7,0,3,1,0,2,2,"+InitialBoard()+",0,0,2,0,0,0,0,0,0,180,0,4,0,0,0,0"));
                 WaitForPanel(()=>serial.Last.StartsWith("@CTL,2,3,MODE,1,180,"),
                     "opening the standby board sends the queued challenge command without another click");
@@ -654,19 +657,95 @@ class BasicTests {
         }
     }
 
+    static void CheckWhiteEgaroucid(GameArchive archive) {
+        using(var panel=new OthelloPanel(archive.NewRecorder())) {
+            panel.CreateControl();
+            panel.Start();
+            FindControl<Button>(panel,b=>b.Name=="enterMode3").PerformClick();
+            var side=FindControl<Button>(panel,b=>b.Name=="switchPlayerSide");
+            var board=FindControl<BoardView>(panel,b=>true);
+            var move=FindControl<Button>(panel,b=>b.Text=="确认落子");
+            Check(side.Visible && side.Enabled && side.Text=="执白开局","Egaroucid offers a color switch");
+            side.PerformClick();
+            Check(board.Board.ExternalAiTurn && !move.Enabled,"manual input is disabled during the black AI opening");
+            WaitForPanel(()=>board.Board.PlayerSide==2 && board.Board.Black==4 && board.Board.White==1 && move.Enabled,
+                "real Egaroucid makes a legal black opening",16000);
+            WaitForPanel(()=>FindControl<Label>(panel,l=>l.Visible&&l.Text.Contains("玩家（白）")&&l.Text.Contains("AI（黑）"))!=null,
+                "live probabilities label the white player and black engine",12000);
+            FindControl<Button>(panel,b=>b.Text=="结束对局").PerformClick();
+            int unreadable;
+            Check(archive.Load(out unreadable).Exists(record=>record.Mode==GameMode.ExternalAi && record.PlayerSide==2 &&
+                record.Result==GameResult.Exit),"the replay stores the white player's role");
+            side.PerformClick();
+            Check(board.Board.PlayerSide==1 && board.Board.Cells==InitialBoard() && move.Enabled,
+                "the reverse button starts another round with the player opening as black");
+        }
+    }
+
+    static void CheckWhiteChallengePanel() {
+        string folder=Path.Combine(Path.GetTempPath(),"Othello-White-Challenge-"+Guid.NewGuid().ToString("N"));
+        using(var panel=new OthelloPanel(new GameArchive(folder))) {
+            panel.CreateControl();
+            panel.Start();
+            FindControl<Button>(panel,b=>b.Name=="enterMode1").PerformClick();
+            var side=FindControl<Button>(panel,b=>b.Name=="switchPlayerSide");
+            var board=FindControl<BoardView>(panel,b=>true);
+            var move=FindControl<Button>(panel,b=>b.Text=="确认落子");
+            Check(side.Visible && side.Enabled && side.Text=="执白开局","challenge offers a color switch");
+            side.PerformClick();
+            Check(side.Text=="执黑开局" && board.Board.PlayerSide==2 && board.Board.ComputerTurn && !move.Enabled,
+                "the panel reserves the first black move for the board computer");
+            WaitForPanel(()=>board.Board.Turn==2 && move.Enabled,"the computer opening unlocks white for the player");
+            Check(board.Board.Black==4 && board.Board.White==1 && board.Board.Match.Score==0.5m,
+                "the challenge display scores the player's white piece");
+            var before=board.Board;
+            int square=0;
+            while(square<64 && !BoardView.CanPlace(before.Cells,square,2)) square++;
+            Check(square<64,"a legal white reply is available");
+            var row=FindControl<NumericUpDown>(panel,n=>n.Maximum==8);
+            var col=FindControl<NumericUpDown>(panel,n=>n.Maximum==8&&n!=row);
+            row.Value=square/8+1;
+            col.Value=square%8+1;
+            move.PerformClick();
+            WaitForPanel(()=>board.Board.Turn==2 && board.Board.Revision>before.Revision+1,
+                "the computer replies as black in challenge");
+            FindControl<Button>(panel,b=>b.Text=="悔棋").PerformClick();
+            Check(board.Board.Turn==2 && board.Board.Cells==before.Cells,
+                "undo returns to the previous white decision");
+        }
+        if(Directory.Exists(folder)) Directory.Delete(folder,true);
+    }
+
+    static void CheckSerialPlayerSide() {
+        using(var host=new HostSession()) {
+            var serial=new FakeTransport();
+            string opening=InitialBoard();
+            host.Connect(serial);
+            serial.Inject(Protocol.Frame("@GAME9,1,1,1,0,2,2,"+opening+",1,0,2,0,0,0,0,0,0,180,1,2,0,0,0,0,0,0,0,0,0,1"));
+            Check(host.Synchronized && host.State.PlayerSide==1 && host.State.Match.HasPlayerSide,
+                "the new serial frame advertises the selectable side");
+            host.StartWithSide(2);
+            Check(serial.Last.StartsWith("@CTL,2,1,SIDE,2,0,") && host.State.PlayerSide==1,
+                "color changes are requested with the current revision and wait for acknowledgement");
+            serial.Inject(Protocol.Frame("@GAME9,2,2,1,0,2,2,"+opening+",1,0,3,0,0,0,0,0,0,180,1,2,0,0,0,0,0,0,0,0,0,2"));
+            Check(host.State.PlayerSide==2 && host.State.ComputerTurn && host.Message.Contains("玩家执白"),
+                "a confirmed white selection makes the board computer play black");
+        }
+    }
+
     static void CheckAdvanced() {
         using(var host=new HostSession()) {
             var legacy=new FakeTransport();
             host.Connect(legacy);
-            var probes=new[]{"@SYNC8","@SYNC7","@SYNC6","@SYNC5","@SYNC4","@SYNC3","@SYNC2","@SYNC","@GET"};
+            var probes=new[]{"@SYNC9","@SYNC8","@SYNC7","@SYNC6","@SYNC5","@SYNC4","@SYNC3","@SYNC2","@SYNC","@GET"};
             for(int i=0;i<probes.Length;i++) {
                 int sequence=i+1;
                 Check(legacy.Last.StartsWith(probes[i]+","+sequence+","),"negotiation tries "+probes[i]);
                 if(i<probes.Length-1) legacy.Inject(Protocol.Frame("@ERROR,"+sequence+",COMMAND"));
             }
-            legacy.Inject(State(9,1,InitialBoard(),1,0,2,2));
+            legacy.Inject(State(10,1,InitialBoard(),1,0,2,2));
             host.Move(2,3);
-            Check(legacy.Last.StartsWith("@MOVE,10,"),"legacy host move format preserved");
+            Check(legacy.Last.StartsWith("@MOVE,11,"),"legacy host move format preserved");
         }
         using(var host=new HostSession()) {
             var oldAdvanced=new FakeTransport();
@@ -690,7 +769,7 @@ class BasicTests {
             restarted.Inject(Protocol.Frame("@GAME7,1,290,1,0,2,2,"+InitialBoard()+",0,0,22,0,0,0,0,0,0,180,0,4,0,0,0,0"));
             host.Control(GameControl.Mode,GameMode.Challenge,180);
             restarted.Inject(State(0,2,new string('0',64),0,1,0,0));
-            Check(!host.Synchronized && restarted.Last.StartsWith("@SYNC8,3,"),
+            Check(!host.Synchronized && restarted.Last.StartsWith("@SYNC9,3,"),
                 "a reset while connected discards the old command and renegotiates the board");
             restarted.Inject(Protocol.Frame("@ERROR,2,STALE"));
             Check(host.Waiting,"a stale reply from before reset cannot cancel the new synchronization");
@@ -752,7 +831,7 @@ class BasicTests {
             FindControl<ComboBox>(panel,c=>c.Items.Contains("真实串口")).SelectedItem="真实串口";
             FindControl<ComboBox>(panel,c=>c.DropDownStyle==ComboBoxStyle.DropDown).Text="COM37";
             FindControl<Button>(panel,b=>b.Text=="连接").PerformClick();
-            WaitForPanel(()=>serial.Last!=null&&serial.Last.StartsWith("@SYNC8,1,"),"clock panel requests the newest split-clock format");
+            WaitForPanel(()=>serial.Last!=null&&serial.Last.StartsWith("@SYNC9,1,"),"clock panel requests the newest split-clock format");
             string fields=",2,1,0,2,2,"+InitialBoard()+",2,0,2,0,0,";
             const string scores=",0,0,0,180,0,4,0,";
             serial.Inject(Protocol.Frame("@GAME6,1"+fields+"178800"+scores+"178800,180000"));
@@ -1135,6 +1214,8 @@ class BasicTests {
                 CheckEgaroucid(args[0]);
             }
             CheckPanel();
+            CheckWhiteChallengePanel();
+            CheckSerialPlayerSide();
             CheckKeyboardShortcuts();
             CheckSerialPanel();
             CheckStandbyPanel();

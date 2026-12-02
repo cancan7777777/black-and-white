@@ -401,6 +401,39 @@ static void test_winning_heart(void)
           "full heart holds after the last LED");
 }
 
+static void test_white_player(void)
+{
+    OtMatch m;
+    OtGame opening;
+    unsigned square;
+    ot_match_init(&m);
+    (void)ot_match_tick(&m,0u);
+    check(!ot_match_control(&m,OT_SIDE,OT_WHITE,0u),"ordinary mode cannot assign a player color");
+    check(ot_match_control(&m,OT_SET_MODE,OT_CHALLENGE,180u) && ot_match_control(&m,OT_SIDE,OT_WHITE,0u),
+          "challenge can start with a white player");
+    check(m.player_side==OT_WHITE && m.game.turn==OT_BLACK && ot_match_computer_turn(&m) &&
+          !ot_match_move(&m,2u,3u),"black opens and the white player cannot move for black");
+    check(ot_match_tick(&m,OT_COMPUTER_DELAY_MS) && m.game.turn==OT_WHITE && m.game.black==4u &&
+          ot_match_score_half(&m)==m.game.white,"the board plays black and scores white discs");
+    opening=m.game;
+    for(square=0;square<64u;++square)
+        if(ot_match_move(&m,(uint8_t)(square/8u),(uint8_t)(square%8u))) break;
+    check(square<64u && ot_match_tick(&m,2u*OT_COMPUTER_DELAY_MS),"white's move receives a black reply");
+    check(ot_match_control(&m,OT_UNDO,0u,0u) && m.game.turn==OT_WHITE &&
+          memcmp(opening.board,m.game.board,sizeof(opening.board))==0,
+          "undo returns to the white player's preceding decision");
+    forced_finish(&m,OT_WHITE);
+    check(m.total==1u && m.total_half_point==1u && m.losses==0u,"white wins and earns 1.5 at stage one");
+    check(ot_match_control(&m,OT_START,0u,0u) && m.stage==2u && m.player_side==OT_WHITE &&
+          ot_match_computer_turn(&m),"the next stage preserves the selected color");
+    forced_finish(&m,OT_BLACK);
+    check(m.losses==1u,"a black win counts as a loss for the white player");
+    check(ot_match_control(&m,OT_SET_MODE,OT_EXTERNAL_AI,180u) && m.player_side==OT_BLACK &&
+          ot_match_control(&m,OT_SIDE,OT_WHITE,0u) && ot_match_external_turn(&m) &&
+          !ot_match_move(&m,2u,3u) && ot_match_ai_move(&m,2u,3u) && !ot_match_external_turn(&m),
+          "external AI can play the black opening, leaving white for the player");
+}
+
 int main(void)
 {
     OtMatch m;
@@ -435,6 +468,7 @@ int main(void)
     check(ot_match_control(&m,OT_START,0u,0u) && m.remaining_ms[0]==1000u && m.remaining_ms[1]==1000u,
           "new round resets both sides");
     test_stage_scoring();
+    test_white_player();
     ot_match_init(&m);
     check(ot_match_control(&m,OT_SET_MODE,OT_TIMED,1u),"start timing for undo test");
     (void)ot_match_tick(&m,0u);

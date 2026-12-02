@@ -5,6 +5,7 @@ using System.Globalization;
 namespace Othello.Basic {
     public sealed class HostSession : IDisposable {
         internal const string DualClocksRequired="计时需要双钟固件，请更新下位机";
+        internal const string PlayerSideRequired="切换执棋颜色需要更新下位机固件";
         enum RequestKind { Command, Refresh, Poll }
         ITransport transport;
         readonly LineBuffer lines=new LineBuffer();
@@ -16,6 +17,7 @@ namespace Othello.Basic {
         int generation;
         string syncCommand;
         GameMode? pendingMode;
+        int? pendingSide;
         bool computerSupported, stagesSupported, keyboardAiSupported, externalAiSupported, needsSync;
         public BoardState State { get; private set; }
         public bool Connected { get { return transport!=null; } }
@@ -51,7 +53,7 @@ namespace Othello.Basic {
                 }); };
                 State=null;
                 computerSupported=stagesSupported=keyboardAiSupported=externalAiSupported=false;
-                needsSync=true; syncCommand="@SYNC8";
+                needsSync=true; syncCommand="@SYNC9";
                 nextPoll=DateTime.UtcNow; lines.Clear();
                 Report("已连接，正在读取完整棋盘"); Refresh();
             } catch { device.Dispose(); transport=null; throw; }
@@ -62,7 +64,7 @@ namespace Othello.Basic {
             if(old!=null) old.Dispose();
             Message="未连接"; Notify();
         }
-        void Request(string body,RequestKind kind=RequestKind.Command,GameMode? requestedMode=null) {
+        void Request(string body,RequestKind kind=RequestKind.Command,GameMode? requestedMode=null,int? requestedSide=null) {
             if(transport==null) throw new InvalidOperationException("请先连接");
             if(Waiting || (kind==RequestKind.Poll && pending!=0))
                 throw new InvalidOperationException("正在等待下位机确认，请勿重复发送");
@@ -70,7 +72,7 @@ namespace Othello.Basic {
             if(pending!=0) discardedSequence=pending;
             uint seq=nextSequence++; if(nextSequence==0) nextSequence=1;
             if(seq==discardedSequence) discardedSequence=0;
-            pending=seq; pendingKind=kind; pendingMode=requestedMode; deadline=DateTime.UtcNow.AddMilliseconds(1500);
+            pending=seq; pendingKind=kind; pendingMode=requestedMode;pendingSide=requestedSide;deadline=DateTime.UtcNow.AddMilliseconds(1500);
             string frame=Protocol.Frame(body.Replace("{seq}",seq.ToString(CultureInfo.InvariantCulture)));
             if(kind!=RequestKind.Poll) AddLog("TX "+frame.TrimEnd());
             try {
@@ -84,7 +86,7 @@ namespace Othello.Basic {
             if(State.Match!=null && State.Match.LegacyTimedMode) throw new InvalidOperationException(DualClocksRequired);
             if(State.Status!=0) throw new InvalidOperationException("本局已结束");
             if(State.Match!=null && State.Match.Phase!=GamePhase.Running) throw new InvalidOperationException("当前状态不能落子");
-            if(State.ComputerTurn || State.ExternalAiTurn) throw new InvalidOperationException("请等待电脑走白");
+            if(State.ComputerTurn || State.ExternalAiTurn) throw new InvalidOperationException("请等待电脑落子");
             CheckCoordinates(row,col);
             Request(string.Format(CultureInfo.InvariantCulture,"{0},{{seq}},{1},{2},{3}",State.Match==null?"@MOVE":"@PLAY",State.Revision,row,col));
         }
@@ -130,6 +132,15 @@ namespace Othello.Basic {
             if(piece<0||piece>2) throw new ArgumentOutOfRangeException("piece");
             Request(string.Format(CultureInfo.InvariantCulture,"@EDIT,{{seq}},{0},{1},{2},{3}",State.Revision,row,col,piece));
         }
+        internal void StartWithSide(int side) {
+            RequireAdvanced();
+            if(!State.Match.HasPlayerSide) throw new InvalidOperationException(PlayerSideRequired);
+            if(side!=1 && side!=2) throw new ArgumentOutOfRangeException("side");
+            if(State.Match.Mode!=GameMode.Challenge && State.Match.Mode!=GameMode.ExternalAi)
+                throw new InvalidOperationException("当前模式不支持选择执棋颜色");
+            Request(string.Format(CultureInfo.InvariantCulture,"@CTL,{{seq}},{0},SIDE,{1},0",State.Revision,side),
+                requestedSide:side);
+        }
         public void Tick() {
             DateTime now=DateTime.UtcNow;
             if(pending!=0 && now>=deadline) {
@@ -148,7 +159,7 @@ namespace Othello.Basic {
         void OnLine(string line) {
             try {
                 string[] fields=Protocol.Fields(line);
-                if(fields[0]=="@GAME8" || fields[0]=="@GAME7" || fields[0]=="@GAME6" || fields[0]=="@GAME5" || fields[0]=="@GAME4" || fields[0]=="@GAME3" || fields[0]=="@GAME2" ||
+                if(fields[0]=="@GAME9" || fields[0]=="@GAME8" || fields[0]=="@GAME7" || fields[0]=="@GAME6" || fields[0]=="@GAME5" || fields[0]=="@GAME4" || fields[0]=="@GAME3" || fields[0]=="@GAME2" ||
                     fields[0]=="@GAME" || fields[0]=="@STATE") {
                     BoardState state=Protocol.ParseState(fields);
                     if(state.Sequence!=0 && state.Sequence==discardedSequence) return;
@@ -166,7 +177,7 @@ namespace Othello.Basic {
                         pending=0;pendingMode=null;
                         State=null;needsSync=true;
                         computerSupported=stagesSupported=keyboardAiSupported=externalAiSupported=false;
-                        syncCommand="@SYNC8";
+                        syncCommand="@SYNC9";
                         Report("检测到板端重新启动，正在同步棋盘");
                         try { Refresh(); } catch(Exception error) { Report(error.Message); }
                         return;
@@ -177,7 +188,7 @@ namespace Othello.Basic {
                         return;
                     }
                     if(state.Match==null && State!=null && State.Match!=null) return;
-                    if(fields[0]=="@GAME8" || fields[0]=="@GAME7" || fields[0]=="@GAME6" || fields[0]=="@GAME5") externalAiSupported=stagesSupported=computerSupported=true;
+                    if(fields[0]=="@GAME9" || fields[0]=="@GAME8" || fields[0]=="@GAME7" || fields[0]=="@GAME6" || fields[0]=="@GAME5") externalAiSupported=stagesSupported=computerSupported=true;
                     if(fields[0]=="@GAME4" && !externalAiSupported) keyboardAiSupported=stagesSupported=computerSupported=true;
                     if(fields[0]=="@GAME3") stagesSupported=computerSupported=true;
                     if(fields[0]=="@GAME2") computerSupported=true;
@@ -197,11 +208,13 @@ namespace Othello.Basic {
                     State=state;
                     needsSync=false;
                     GameMode? acknowledgedMode=null;
+                    int? acknowledgedSide=null;
                     if(state.Sequence!=0 && state.Sequence==pending) {
-                        if(requestedRefresh) syncCommand=fields[0]=="@GAME8"?"@SYNC8":fields[0]=="@GAME7"?"@SYNC7":fields[0]=="@GAME6"?"@SYNC6":externalAiSupported?"@SYNC5":keyboardAiSupported?"@SYNC4":stagesSupported?"@SYNC3":
+                        if(requestedRefresh) syncCommand=fields[0]=="@GAME9"?"@SYNC9":fields[0]=="@GAME8"?"@SYNC8":fields[0]=="@GAME7"?"@SYNC7":fields[0]=="@GAME6"?"@SYNC6":externalAiSupported?"@SYNC5":keyboardAiSupported?"@SYNC4":stagesSupported?"@SYNC3":
                             computerSupported?"@SYNC2":state.Match!=null?"@SYNC":"@GET";
                         acknowledgedMode=pendingMode;
-                        pending=0;pendingMode=null;
+                        acknowledgedSide=pendingSide;
+                        pending=0;pendingMode=null;pendingSide=null;
                     }
                     if(acknowledgedMode.HasValue) {
                         string requestedName=GameArchive.ModeName(acknowledgedMode.Value);
@@ -214,6 +227,10 @@ namespace Othello.Basic {
                             Message=DualClocksRequired;
                         else Message="已切换 · "+(state.ComputerOpponent && acknowledgedMode.Value==GameMode.Challenge?"闯关（人机）":actualName);
                         AddLog(Message);
+                    } else if(acknowledgedSide.HasValue) {
+                        Message=state.Match!=null && state.Match.HasPlayerSide && state.PlayerSide==acknowledgedSide.Value?
+                            "玩家执"+(state.PlayerSide==2?"白":"黑")+"，黑棋先走":"下位机未确认新的执棋颜色";
+                        AddLog(Message);
                     } else if(announce) Message=Describe(state);
                     Notify();
                 } else if(fields[0]=="@ERROR" && fields.Length==3) {
@@ -225,7 +242,7 @@ namespace Othello.Basic {
                     if(seq==0 && pending!=0) { Report("下位机报告无序号错误："+reason); return; }
                     if(seq!=0 && pendingKind!=RequestKind.Command && reason=="COMMAND" && syncCommand!="@GET") {
                         pending=0;
-                        syncCommand=syncCommand=="@SYNC8"?"@SYNC7":syncCommand=="@SYNC7"?"@SYNC6":syncCommand=="@SYNC6"?"@SYNC5":syncCommand=="@SYNC5"?"@SYNC4":syncCommand=="@SYNC4"?"@SYNC3":syncCommand=="@SYNC3"?"@SYNC2":
+                        syncCommand=syncCommand=="@SYNC9"?"@SYNC8":syncCommand=="@SYNC8"?"@SYNC7":syncCommand=="@SYNC7"?"@SYNC6":syncCommand=="@SYNC6"?"@SYNC5":syncCommand=="@SYNC5"?"@SYNC4":syncCommand=="@SYNC4"?"@SYNC3":syncCommand=="@SYNC3"?"@SYNC2":
                             syncCommand=="@SYNC2"?"@SYNC":"@GET";
                         Refresh();
                         return;
@@ -263,7 +280,7 @@ namespace Othello.Basic {
                 if(state.Match.Phase==GamePhase.Paused) return "已暂停";
                 if(state.Match.Phase==GamePhase.Editing) return "正在编辑棋盘，普通落子已暂停";
             }
-            if(state.ComputerTurn) return "电脑执白，正在落子…";
+            if(state.ComputerTurn) return "电脑执"+(state.PlayerSide==2?"黑":"白")+"，正在落子…";
             if(state.ExternalAiTurn) return "等待 Egaroucid 应手…";
             return state.Status==1 ? "本局结束（一方无合法位置）" : "已同步，等待"+(state.Turn==1?"黑方":"白方")+"落子";
         }

@@ -108,7 +108,8 @@ namespace Othello.Basic {
             details.Controls.Add(analyze,0,7);
             replay.Controls.Add(details,1,0);
             foreach(GameRecord game in records) games.Items.Add(string.Format("{0:g} · {1} · {2} · {3:0.#} 分 · {4}{5}",
-                game.EndedUtc.ToLocalTime(),GameArchive.ModeName(game.Mode)+(game.Stage>0?" 第 "+game.Stage+" 关":""),
+                game.EndedUtc.ToLocalTime(),GameArchive.ModeName(game.Mode)+(game.Stage>0?" 第 "+game.Stage+" 关":"")+
+                (game.Mode==GameMode.Challenge||game.Mode==GameMode.ExternalAi?" · 玩家执"+(game.PlayerSide==2?"白":"黑"):""),
                 game.Simulated?"模拟":"实体",game.Score,GameArchive.Outcome(game),game.Complete?"":" · 部分记录"));
             games.SelectedIndexChanged+=delegate {
                 if(games.SelectedIndex<0) return;

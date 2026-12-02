@@ -17,7 +17,7 @@ static void new_round(OtMatch *m)
     m->edited = 0u;
     m->undo_head = m->undo_count = 0u;
     m->board_action = OT_ACTION_NONE;
-    m->computer_wait_ms = 0u;
+    m->computer_wait_ms = ot_match_computer_turn(m) ? OT_COMPUTER_DELAY_MS : 0u;
     m->elapsed_ms = 0u;
     m->remaining_ms[0] = m->remaining_ms[1] = m->mode == OT_TIMED ? (uint32_t)m->limit_seconds * 1000u : 0u;
 }
@@ -25,6 +25,7 @@ static void new_round(OtMatch *m)
 void ot_match_init(OtMatch *m)
 {
     memset(m, 0, sizeof(*m));
+    m->player_side = OT_BLACK;
     m->limit_seconds = OT_DEFAULT_SECONDS;
     new_round(m);
 }
@@ -47,7 +48,7 @@ unsigned ot_match_score_half(const OtMatch *m)
 {
     unsigned multiplier = m->mode == OT_CHALLENGE ? m->stage : 2u;
     if (m->phase == OT_FINISHED && m->result == OT_RESULT_EXIT) return 0u;
-    return m->game.black * multiplier;
+    return (m->player_side == OT_WHITE ? m->game.white : m->game.black) * multiplier;
 }
 
 static void finish(OtMatch *m, OtResult reason)
@@ -69,7 +70,8 @@ static void finish(OtMatch *m, OtResult reason)
     }
     if (m->mode != OT_CHALLENGE) return;
 
-    m->losses = m->game.black < m->game.white ? (uint8_t)(m->losses + 1u) : 0u;
+    m->losses = (m->player_side == OT_WHITE ? m->game.white < m->game.black : m->game.black < m->game.white)
+        ? (uint8_t)(m->losses + 1u) : 0u;
     if (m->total >= OT_WIN_SCORE) m->result = OT_RESULT_WIN;
     else if (m->losses == 2u || m->stage == OT_CHALLENGE_STAGES) m->result = OT_RESULT_OVER;
 }
@@ -98,6 +100,7 @@ void ot_match_set_standby(OtMatch *m, uint8_t standby)
         m->game.revision = next_revision(m->game.revision);
     } else {
         m->mode = OT_CASUAL;
+        m->player_side = OT_BLACK;
         clear_scores(m);
         new_round(m);
     }
@@ -105,12 +108,12 @@ void ot_match_set_standby(OtMatch *m, uint8_t standby)
 
 uint8_t ot_match_computer_turn(const OtMatch *m)
 {
-    return (uint8_t)(m->mode == OT_CHALLENGE && m->phase == OT_RUNNING && m->game.turn == OT_WHITE);
+    return (uint8_t)(m->mode == OT_CHALLENGE && m->phase == OT_RUNNING && m->game.turn == 3u - m->player_side);
 }
 
 uint8_t ot_match_external_turn(const OtMatch *m)
 {
-    return (uint8_t)(m->mode == OT_EXTERNAL_AI && m->phase == OT_RUNNING && m->game.turn == OT_WHITE);
+    return (uint8_t)(m->mode == OT_EXTERNAL_AI && m->phase == OT_RUNNING && m->game.turn == 3u - m->player_side);
 }
 
 static void remember_board(OtMatch *m, const OtGame *game, uint8_t was_edit)
@@ -136,14 +139,15 @@ static uint8_t undo_board(OtMatch *m)
     unsigned index, count = 1u;
     uint32_t revision = m->game.revision;
     uint8_t computer = (uint8_t)(m->mode == OT_CHALLENGE || m->mode == OT_EXTERNAL_AI);
+    uint8_t computer_side = (uint8_t)(3u - m->player_side);
     const OtUndoPosition *last;
     if (!ot_match_can_undo(m)) return 0u;
     index = previous_board(m->undo_head);
     last = &m->undo[index];
-    if (computer && !last->was_edit && last->game.turn == OT_WHITE && m->undo_count >= 2u) {
+    if (computer && !last->was_edit && last->game.turn == computer_side && m->undo_count >= 2u) {
         unsigned previous = previous_board(index);
         const OtUndoPosition *entry = &m->undo[previous];
-        if (!entry->was_edit && entry->game.turn == OT_BLACK) {
+        if (!entry->was_edit && entry->game.turn == m->player_side) {
             index = previous;
             count = 2u;
         }
@@ -154,8 +158,8 @@ static uint8_t undo_board(OtMatch *m)
     m->undo_count = (uint8_t)(m->undo_count - count);
     m->board_action = OT_ACTION_UNDO;
     m->computer_wait_ms = OT_COMPUTER_DELAY_MS;
-    /* A white turn restored without its preceding black move must wait for resume. */
-    if (computer && m->game.turn == OT_WHITE) {
+    /* Let the player resume if undo restores only a computer turn. */
+    if (computer && m->game.turn == computer_side) {
         if (m->phase == OT_RUNNING) m->phase = OT_PAUSED;
         if (m->phase == OT_EDITING) m->before_edit = OT_PAUSED;
     }
@@ -300,14 +304,24 @@ static int search_position(const OtGame *game, unsigned plies, int alpha, int be
 static uint8_t play_computer_move(OtMatch *m)
 {
     unsigned best;
-    if (m->stage > 0u && m->stage < OT_CHALLENGE_STAGES) best = practice_move(&m->game, m->stage);
+    OtGame position = m->game;
+    if (m->player_side == OT_WHITE) {
+        unsigned square;
+        /* Normalize to the same White search used when the player controls Black. */
+        position.turn = OT_WHITE;
+        position.black = m->game.white;
+        position.white = m->game.black;
+        for (square = 0u; square < 64u; ++square)
+            if (position.board[square] != OT_EMPTY) position.board[square] = (uint8_t)(3u - position.board[square]);
+    }
+    if (m->stage > 0u && m->stage < OT_CHALLENGE_STAGES) best = practice_move(&position, m->stage);
     else {
         unsigned depth, nodes_left = SEARCH_NODES;
-        best = greedy_move(&m->game);
+        best = greedy_move(&position);
         /* Keep the last completed search if the next depth exhausts the budget. */
         for (depth = 1u; depth < m->stage && best < 64u && nodes_left != 0u; ++depth) {
             unsigned move = best;
-            (void)search_position(&m->game, depth, -SEARCH_BOUND, SEARCH_BOUND, &nodes_left, &move);
+            (void)search_position(&position, depth, -SEARCH_BOUND, SEARCH_BOUND, &nodes_left, &move);
             if (nodes_left != 0u) best = move;
         }
     }
@@ -368,6 +382,7 @@ uint8_t ot_match_control(OtMatch *m, OtControl action, uint32_t value, uint32_t 
         if (action == OT_START && m->phase != OT_FINISHED) return 0u;
         if (m->phase == OT_FINISHED) {
             m->mode = ot_match_active_mode(m);
+            if (m->mode == OT_CASUAL) m->player_side = OT_BLACK;
             if (m->result == OT_RESULT_WIN || m->result == OT_RESULT_OVER || m->result == OT_RESULT_EXIT)
                 clear_scores(m);
             else if (m->mode == OT_CHALLENGE)
@@ -377,8 +392,16 @@ uint8_t ot_match_control(OtMatch *m, OtControl action, uint32_t value, uint32_t 
         return 1u;
     case OT_SET_MODE:
         if ((value > OT_TIMED && value != OT_EXTERNAL_AI) || seconds == 0u || seconds > OT_MAX_SECONDS) return 0u;
+        if (m->mode != (OtMode)value) m->player_side = OT_BLACK;
         m->mode = (OtMode)value;
         m->limit_seconds = (uint16_t)seconds;
+        clear_scores(m);
+        new_round(m);
+        return 1u;
+    case OT_SIDE:
+        if ((m->mode != OT_CHALLENGE && m->mode != OT_EXTERNAL_AI) ||
+            (value != OT_BLACK && value != OT_WHITE) || seconds != 0u || value == m->player_side) return 0u;
+        m->player_side = (uint8_t)value;
         clear_scores(m);
         new_round(m);
         return 1u;
