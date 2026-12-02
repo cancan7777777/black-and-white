@@ -366,14 +366,14 @@ namespace Othello.Basic {
                     g.DrawPath(border,outline);
                     int textWidth=Math.Max(1,Width-artSize-35);
                     int top=Math.Max(12,(Height-90)/2);
-                    using(var title=new Font("STZhongsong",18,FontStyle.Bold))
+                    using(var title=new Font("STZhongsong",20,FontStyle.Bold))
                     using(var action=new Font(Font.FontFamily,9.5f,FontStyle.Bold)) {
                         TextRenderer.DrawText(g,Text,title,new Rectangle(18,top,textWidth,33),
-                            Enabled?Ink:DisabledInk,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+                            Enabled?Color.Black:DisabledInk,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
                         TextRenderer.DrawText(g,description,Font,new Rectangle(19,top+34,textWidth,25),
-                            Muted,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+                            Enabled?Color.Black:DisabledInk,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
                         TextRenderer.DrawText(g,"进入对弈  →",action,new Rectangle(19,top+62,textWidth,21),
-                            Enabled?Accent:DisabledInk,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+                            Enabled?Color.Black:DisabledInk,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
                     }
                 }
             }
@@ -381,6 +381,7 @@ namespace Othello.Basic {
         /// <summary>Rounded button whose disabled state stays visually quiet instead of WinForms' dark disabled flat text.</summary>
         internal sealed class UiButton : Button {
             Tone tone;
+            Color textColor;
             bool hovered,pressed;
             public UiButton() {
                 SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
@@ -391,6 +392,10 @@ namespace Othello.Basic {
                 Cursor=Cursors.Hand;
             }
             public Tone ButtonTone { get { return tone; } set { if(tone!=value) { tone=value;Invalidate(); } } }
+            internal Color TextColor {
+                get { return textColor; }
+                set { if(textColor!=value) { textColor=value;Invalidate(); } }
+            }
             protected override void OnEnabledChanged(EventArgs e) {
                 base.OnEnabledChanged(e);
                 Cursor=Enabled?Cursors.Hand:Cursors.Default;
@@ -433,6 +438,7 @@ namespace Othello.Basic {
                         border=hovered||pressed?Color.FromArgb(147,197,253):Edge;
                         ink=Ink;break;
                 }
+                if(Enabled && !textColor.IsEmpty) ink=textColor;
                 var rect=new RectangleF(.5f,.5f,Math.Max(1,Width-1.5f),Math.Max(1,Height-1.5f));
                 using(GraphicsPath path=BoardView.Rounded(rect,6))
                 using(Brush back=new SolidBrush(fill))
@@ -912,10 +918,10 @@ namespace Othello.Basic {
             var menuHeader=Grid(2,0);
             menuHeader.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,224);
             var heading=Label("选择对弈模式");
-            heading.Font=new Font("STZhongsong",22,FontStyle.Bold);
-            heading.ForeColor=Ink;
+            heading.Font=new Font("STZhongsong",24,FontStyle.Bold);
+            heading.ForeColor=Color.Black;
             heading.Padding=new Padding(4,0,0,0);
-            var records=new UiButton { Name="openReplay" };
+            var records=new UiButton { Name="openReplay",TextColor=Color.Black };
             Button(records,"棋谱回放与 AI 分析",delegate { Safe(OpenArchive); });
             records.Margin=new Padding(4,7,8,7);
             menuHeader.Controls.Add(heading,0,0);
@@ -988,7 +994,9 @@ namespace Othello.Basic {
         }
         void UpdateNavigation() {
             navMatch.Enabled=navReplay.Enabled=navSettings.Enabled=active;
-            HighlightNavigation(navHome,currentPage==menuPage);
+            bool inMenu=currentPage==menuPage;
+            navHome.TextColor=navMatch.TextColor=navReplay.TextColor=navSettings.TextColor=inMenu?Color.Black:Color.Empty;
+            HighlightNavigation(navHome,inMenu);
             HighlightNavigation(navMatch,currentPage==matchPage);
             HighlightNavigation(navReplay,currentPage==archivePage);
             HighlightNavigation(navSettings,currentPage==settingsPage);

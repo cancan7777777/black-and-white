@@ -13,3 +13,8 @@
 4. 主菜单采用华文中宋标题、模式插画与直达棋谱的按钮。内置 ImageGen 生成 [模式插画](../labview/Othello_Basic/assets/mode-illustrations.png)。提示词要求四宫格依次展示黑白棋棋盘、胡桃木台阶与奖杯、双面棋钟、带棋子的宝蓝芯片，统一浅蓝灰背景、暖木与金属质感，无绿色、文字和标识。
 5. 执行 `tools/build-labview.ps1`，原生测试通过。最终 x86 托管程序集搭配该模拟器和本机 Egaroucid 7.8.2 通过 585 项检查，覆盖一键开局、离线棋局隔离、双钟冻结、实体串口待机与错误回执模拟、未完成棋谱留存和嵌入分析。用实际 WinForms 渲染检查 1000×660 下菜单、对局、回放、AI 分析、排行榜及设置，预览在 `build/labview/mode-sessions-preview`。
 6. 本地部署三件产物并对照构建产物哈希。旧件备份在 `build/labview/mode-sessions-backup-20261202-102032`，`Main.vi` 和 Egaroucid 路径文件均核验。LabVIEW 宿主运行和实体串口待现场验收。
+
+## 主菜单文字改为黑色
+
+- 按用户要求提高主菜单文字辨识度。加大页标题和模式名称，把模式说明、进入提示、棋谱入口及主菜单页的导航文字改为黑色。沿用深蓝灰页眉的浅色文字与按钮选中边框。
+- 221 项上位机检查通过，已核对 1000×660 的实际控件渲染。预览见 `build/labview/menu-text-preview/menu.png`。新版组件已部署并比对哈希，原件备份至 `build/labview/menu-text-backup-20261202-103836`。
