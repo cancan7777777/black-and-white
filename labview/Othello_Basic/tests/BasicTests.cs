@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO.Ports;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -79,6 +80,10 @@ class BasicTests {
             var home=FindControl<Button>(panel,b=>b.Name=="navHome");
             var current=FindControl<Button>(panel,b=>b.Name=="navMatch");
             var replayTab=FindControl<Button>(panel,b=>b.Name=="navReplay");
+            Check(panel.BackColor==System.Drawing.Color.FromArgb(238,242,247) &&
+                board.BackColor==System.Drawing.Color.FromArgb(26,36,54) &&
+                ((OthelloPanel.UiButton)home).ButtonTone==OthelloPanel.Tone.Selected,
+                "menu, navigation and board use the slate theme");
             replayTab.PerformClick();
             var archivePage=FindControl<Control>(panel,c=>c.Name=="archivePage");
             Check(archivePage.Visible && !board.Visible &&
@@ -103,6 +108,9 @@ class BasicTests {
             Check(panel.ClientRectangle.Contains(panel.RectangleToClient(finish.Parent.RectangleToScreen(finish.Bounds))),
                 "exit remains fully visible at the minimum panel size");
             Check(board.Board.Cells == InitialBoard(), "panel renders the initial game state");
+            Check(board.ShowHints && BoardView.CountLegalMoves(board.Board)==4 &&
+                BoardView.CanPlace(board.Board.Cells,19,1) && !BoardView.CanPlace(board.Board.Cells,0,1),
+                "the restored board shows hints for the four legal opening moves");
             var keyDown=typeof(BoardView).GetMethod("OnKeyDown",System.Reflection.BindingFlags.Instance|
                 System.Reflection.BindingFlags.NonPublic);
             keyDown.Invoke(board,new object[]{new KeyEventArgs(Keys.Left)});
@@ -169,6 +177,72 @@ class BasicTests {
             Check(panel.Stopped && board.Board == null && !move.Enabled, "panel finish stops and clears the session");
         }
         if(Directory.Exists(folder)) Directory.Delete(folder,true);
+    }
+
+    [DllImport("user32.dll")]
+    static extern bool PostMessage(IntPtr hWnd,uint msg,IntPtr wParam,IntPtr lParam);
+    [DllImport("user32.dll")]
+    static extern bool GetKeyboardState(byte[] lpKeyState);
+    [DllImport("user32.dll")]
+    static extern bool SetKeyboardState(byte[] lpKeyState);
+
+    static void CheckKeyboardShortcuts() {
+        int hostStoleEnter=0,hostStoleCtrlZ=0;
+        using(var form=new Form { Width=1020,Height=700,ShowInTaskbar=false })
+        using(var panel=new OthelloPanel { Dock=DockStyle.Fill }) {
+            var hostEnter=new Button { TabStop=false,Left=-200,Top=-200 };
+            hostEnter.Click+=delegate { hostStoleEnter++; };
+            form.AcceptButton=hostEnter;
+            var hostUndo=new MenuItem("Undo",delegate { hostStoleCtrlZ++; },Shortcut.CtrlZ);
+            form.Menu=new MainMenu(new[]{ new MenuItem("Edit",new[]{ hostUndo }) });
+            form.Controls.Add(hostEnter);
+            form.Controls.Add(panel);
+            form.Show();
+            form.Activate();
+            Application.DoEvents();
+            panel.Start();
+            var connect=FindControl<Button>(panel,b=>b.Text=="连接");
+            var move=FindControl<Button>(panel,b=>b.Text=="确认落子");
+            var undo=FindControl<Button>(panel,b=>b.Text=="悔棋");
+            var board=FindControl<BoardView>(panel,c=>true);
+            var members=FindControl<TextBox>(panel,t=>t.Name=="projectMembers");
+            var rowBox=FindControl<NumericUpDown>(panel,n=>n.Maximum==8 && n.Value==3);
+            connect.PerformClick();
+            WaitForPanel(()=>board.Board!=null && move.Enabled,"hosted panel connects before keyboard hook test");
+
+            // Enter from a non-board focus target (coordinate box) confirms the selected move without host interception.
+            rowBox.Focus();
+            Application.DoEvents();
+            PostMessage(rowBox.Handle,0x0100,(IntPtr)0x0D,IntPtr.Zero);
+            WaitForPanel(()=>board.Board.Revision==2 && board.Board.Black==4 && board.Board.White==1,
+                "WH_GETMESSAGE routes Enter to confirm a move even when focus is on coordinate input");
+            Check(hostStoleEnter==0,"host AcceptButton does not steal Enter from the active Othello panel");
+
+            // Ctrl+Z through the real Win32 message queue triggers game undo instead of host menu Undo.
+            byte[] savedKeys=new byte[256],ctrlKeys=new byte[256];
+            GetKeyboardState(savedKeys);
+            Array.Copy(savedKeys,ctrlKeys,256);
+            ctrlKeys[0x11]=0x80; // VK_CONTROL
+            ctrlKeys[0xA2]=0x80; // VK_LCONTROL
+            try {
+                SetKeyboardState(ctrlKeys);
+                PostMessage(form.Handle,0x0100,(IntPtr)0x5A,IntPtr.Zero);
+                WaitForPanel(()=>board.Board.Cells==InitialBoard() && board.Board.Black==2 && !undo.Enabled,
+                    "WH_GETMESSAGE routes Ctrl+Z to undo before host accelerators can consume it");
+            } finally { SetKeyboardState(savedKeys); }
+            Check(hostStoleCtrlZ==0,"host Ctrl+Z accelerator does not steal undo from the active Othello panel");
+
+            // While editing projectMembers, Enter and Ctrl+Z do not trigger board actions.
+            members.Focus();
+            Application.DoEvents();
+            uint revBefore=board.Board.Revision;
+            PostMessage(members.Handle,0x0100,(IntPtr)0x0D,IntPtr.Zero);
+            for(int i=0;i<15;i++) { Application.DoEvents();Thread.Sleep(10); }
+            Check(board.Board.Revision==revBefore,"Enter inside the member text box does not submit a board move");
+
+            panel.Shutdown();
+            form.Close();
+        }
     }
 
     static void CheckSerialPanel() {
@@ -1003,6 +1077,7 @@ class BasicTests {
                 CheckEgaroucid(args[0]);
             }
             CheckPanel();
+            CheckKeyboardShortcuts();
             CheckSerialPanel();
             CheckStandbyPanel();
             CheckShadowCopy();

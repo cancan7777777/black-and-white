@@ -10,12 +10,13 @@ namespace Othello.Basic {
         readonly ComboBox games=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Dock=DockStyle.Fill, AccessibleName="已保存棋局" };
         readonly TrackBar step=new TrackBar { Dock=DockStyle.Fill, TickStyle=TickStyle.None, AccessibleName="回放进度" };
         readonly Label frame=OthelloPanel.Label("");
-        readonly Button previous=new Button(),next=new Button(),analyze=new Button { Enabled=false };
+        readonly Button previous=new OthelloPanel.UiButton(),next=new OthelloPanel.UiButton();
+        readonly Button analyze=new OthelloPanel.UiButton { Enabled=false };
         readonly List<GameRecord> records;
         readonly GameMode[] rankModes;
         readonly ComboBox mode=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Dock=DockStyle.Fill, AccessibleName="排行模式" };
         readonly ListView standings=new ListView { Dock=DockStyle.Fill, View=View.Details, FullRowSelect=true };
-        readonly Button export=new Button();
+        readonly Button export=new OthelloPanel.UiButton();
         readonly ComboBox source=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Dock=DockStyle.Fill, AccessibleName="对局来源" };
         readonly Label rankSummary=new Label { Dock=DockStyle.Fill, TextAlign=ContentAlignment.MiddleLeft, Padding=new Padding(8,0,0,0) };
 
@@ -32,8 +33,8 @@ namespace Othello.Basic {
             var body=new Panel { Dock=DockStyle.Fill,Margin=Padding.Empty };
             var replay=BuildReplay(enginePath);
             var ranking=BuildRanking();
-            var replayTab=new Button { Name="archiveReplay" };
-            var rankingTab=new Button { Name="archiveRanking" };
+            var replayTab=new OthelloPanel.UiButton { Name="archiveReplay" };
+            var rankingTab=new OthelloPanel.UiButton { Name="archiveRanking" };
             Action<bool> selectReplay=delegate(bool selected) {
                 replay.Visible=selected;
                 ranking.Visible=!selected;
@@ -59,8 +60,7 @@ namespace Othello.Basic {
             replay.Name="archiveReplayPage";
             replay.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,390);
             replay.Controls.Add(board,0,0);
-            var details=OthelloPanel.Grid(1,27,32,51,30,44,45,8,45,0);
-            details.BackColor=Color.White;
+            var details=OthelloPanel.Card(OthelloPanel.Grid(1,27,32,51,30,44,45,8,45,0));
             details.Padding=new Padding(14,10,14,10);
             details.Margin=new Padding(10,0,0,0);
             details.Controls.Add(OthelloPanel.Label("已保存棋局"),0,0);
@@ -96,9 +96,8 @@ namespace Othello.Basic {
         }
 
         Control BuildRanking() {
-            var rankingLayout=OthelloPanel.Grid(1,61,0,34);
+            var rankingLayout=OthelloPanel.Card(OthelloPanel.Grid(1,61,0,34));
             rankingLayout.Name="archiveRankingPage";
-            rankingLayout.BackColor=Color.White;
             rankingLayout.Padding=new Padding(12,7,12,5);
             var filters=OthelloPanel.Grid(4,24,0);
             filters.Margin=new Padding(0,0,0,6);

@@ -15,3 +15,11 @@
 3. 使用 x86 .NET Framework 编译器构建组件。与常用工程的 V5 模拟库和本机 Egaroucid 联测，570 项检查通过。新增验证包括空档案可从菜单访问、实时对局切回时保持盘面、新保存的棋局可以打开并进入下一步。
 4. 检查了 1000×660 下主菜单、当前对局、回放、排行榜和设置的控件渲染。预览位于本机 `build/labview/app-navigation-preview`。
 5. 已部署通过验证的组件与测试程序并核对哈希。旧件备份于 `build/labview/app-navigation-backup-20261202-005126`。本次验证包含模拟串口，实体串口与 LabVIEW 宿主现场运行待现场验收。
+
+## 恢复用户指定的上位机主题
+
+1. 用户确认沿用上一版已部署的主题，原组件 SHA256 以 `69042F66` 开头。对应 `task/12-ui-polish` 的 `e5c38f6`，含深蓝灰与宝蓝控件、胡桃木边框和双色枫木棋格。
+2. 将该版界面绘制、棋盘提示和快捷键适配合入常驻菜单、设置和内嵌回放。验证主题、页面切换、键盘焦点和已有对局功能后重新部署。
+3. 恢复深蓝灰渐变页眉、旧版棋子绘制、宝蓝与警示按钮、合法落点、最近一步标记、双击确认和低时间提醒。对局快捷键仅在对局页生效。主菜单、回放、排行及设置沿用同一套主题控件。
+4. 使用 V5 模拟库和 Egaroucid 7.8.2 完成 578 项检查。用标准 WinForms 宿主验证 Enter、Ctrl+Z 及成员栏输入隔离。检查五个页面在 1000×660 下的实际预览，存于 `build/labview/app-navigation-theme-preview`。
+5. 已部署新版 `Othello.Basic.dll`（SHA256 `7589D2560388D3C91F9BE65A7478311EB2DC2693E6F09F409C5E96ED84BDFCE6`）及 `BasicTests.exe`（SHA256 `9348CFE753E9BEEE07B88A4A27987A146F79E0ECDBACFE37E6B5E0CF57426B38`）。替换前备份放在 `build/labview/app-navigation-theme-backup-20261202-095222`，核对本地 VI 和引擎路径哈希一致。LabVIEW 宿主与实体串口留待现场验收。
