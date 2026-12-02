@@ -34,13 +34,13 @@ namespace Othello.Basic {
         }
         internal int FindWhiteMove(BoardState board,CancellationToken cancellation) {
             if(board.Status!=0||board.Turn!=2) throw new InvalidOperationException("棋盘当前不轮到白方");
-            return Analyze(board,cancellation).Cell;
+            return Analyze(board,cancellation,true).Cell;
         }
-        internal PositionAnalysis Analyze(BoardState board,CancellationToken cancellation) {
+        internal PositionAnalysis Analyze(BoardState board,CancellationToken cancellation,bool forMove=false) {
             if(board.Status!=0||(board.Turn!=1&&board.Turn!=2)) throw new InvalidOperationException("棋局没有待分析的回合");
             try {
                 string reply=Run(board,cancellation,"-level "+level.ToString(CultureInfo.InvariantCulture),
-                    board.Turn==2?MoveBudgetMs:OutlookBudgetMs);
+                    forMove||board.Turn==2?MoveBudgetMs:OutlookBudgetMs);
                 return ReadAnalysis(board,reply,false);
             } catch(TimeoutException) {
                 cancellation.ThrowIfCancellationRequested();

@@ -286,8 +286,8 @@ namespace Othello.Basic {
         }
         const int EgaroucidModeIndex=3;
         static readonly string[] ModeTitles={"普通对弈","闯关模式","双钟计时","AI 对弈"};
-        static readonly string[] ModeDetails={"本地双人，黑白轮流下棋","玩家执黑，累计得分通过四关",
-            "每方独立计时，超时判负","玩家执黑，对弈 Egaroucid"};
+        static readonly string[] ModeDetails={"本地双人，黑白轮流下棋","累计得分通过四关，可选执棋颜色",
+            "每方独立计时，超时判负","对弈 Egaroucid，可选执棋颜色"};
         const int WH_GETMESSAGE=3,PM_REMOVE=1,WM_NULL=0,WM_KEYDOWN=0x0100,WM_GETDLGCODE=0x0087,GA_ROOT=2;
         const int VK_RETURN=0x0D,VK_SHIFT=0x10,VK_CONTROL=0x11,VK_MENU=0x12,VK_LEFT=0x25,VK_DOWN=0x28,VK_Z=0x5A;
         delegate IntPtr HookProc(int code,IntPtr wParam,IntPtr lParam);
@@ -645,6 +645,7 @@ namespace Othello.Basic {
         readonly UiButton navReplay=new UiButton { Name="navReplay" },navSettings=new UiButton { Name="navSettings" };
         readonly ModeCard[] modeEntries=new ModeCard[4];
         readonly UiButton undo=new UiButton();
+        readonly UiButton switchSide=new UiButton { Name="switchPlayerSide" };
         readonly ComboBox gameMode=new ComboBox(),piece=new ComboBox();
         readonly NumericUpDown limit=new NumericUpDown { Minimum=1,Maximum=3600,Value=180 };
         readonly NumericUpDown row=new NumericUpDown(),col=new NumericUpDown();
@@ -1269,7 +1270,7 @@ namespace Othello.Basic {
                 boardHint.Text="已选 "+square+"   ·   方向键移动   Enter 确认   Ctrl+Z 悔棋";
         }
         Control BuildGameControls() {
-            var actions=Card(Grid(6,0));
+            var actions=Card(Grid(7,0));
             actions.Margin=new Padding(0,0,0,6);
             actions.Padding=new Padding(3,0,3,0);
             Button(startGame,"开始",delegate { Command(GameControl.Start);FocusBoard(); },"上一局结束后开始新一局",Tone.Primary);
@@ -1277,12 +1278,13 @@ namespace Othello.Basic {
             Button(resumeGame,"继续",delegate { Command(GameControl.Resume);FocusBoard(); },"从暂停处继续对局",Tone.Primary);
             Button(endGame,"结束对局",delegate { Command(GameControl.End); },"立即结束当前对局",Tone.Danger);
             Button(restartGame,"重开本局",delegate { Command(GameControl.Restart);FocusBoard(); },"按当前模式从开局重新开始");
+            Button(switchSide,"执白开局",delegate { Safe(SwitchPlayerSide);FocusBoard(); },"选择执棋颜色并开局，黑棋先走");
             tips.SetToolTip(liveOdds,"AI 对弈时显示或隐藏实时胜率估计");
             liveOdds.CheckedChanged+=delegate {
                 liveOdds.Text=liveOdds.Checked?"关闭实时胜率":"开启实时胜率";
                 Render(); TickLiveOdds();
             };
-            actions.Controls.AddRange(new Control[]{startGame,pauseGame,resumeGame,restartGame,endGame,liveOdds});
+            actions.Controls.AddRange(new Control[]{startGame,pauseGame,resumeGame,restartGame,endGame,switchSide,liveOdds});
             return actions;
         }
         void UpdateModeInput() {
@@ -1324,6 +1326,21 @@ namespace Othello.Basic {
                 ActivateOfflineMode(choice,true);
             }
             else ApplySerialMode(choice);
+        }
+        void SwitchPlayerSide() {
+            var state=session.State;
+            if(!switchSide.Enabled || state==null) return;
+            int side=3-state.PlayerSide;
+            if(state.Match.Phase!=GamePhase.Finished &&
+                (state.Match.CanUndo || state.Match.Edited || state.Match.TotalScore>0)) {
+                string prompt="切换为执"+(side==2?"白":"黑")+"会开新局，正在进行的棋局会存为未完成。";
+                if(state.Match.Mode==GameMode.Challenge) prompt+="闯关从第 1 关重新开始。";
+                if(MessageBox.Show(this,prompt,"确认切换执棋颜色",MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
+            }
+            StopEgaroucid();
+            oddsPosition=oddsPending=null;
+            session.StartWithSide(side);
         }
         void ApplySerialMode(int choice) {
             if(choice!=EgaroucidModeIndex) {
@@ -1393,19 +1410,19 @@ namespace Othello.Basic {
             var state=session.State;
             if(!session.Synchronized) { CancelSearch(); return; }
             if(!Casual(state)) legacyEngine=null;
-            bool whiteTurn=EgaroucidTurn(state);
+            bool engineTurn=EgaroucidTurn(state);
             bool canAnalyze=InEgaroucidMode(state) && state.Status==0 && state.Match.Phase==GamePhase.Running;
             if(search!=null && (!canAnalyze || !SamePosition(searchPosition,state))) CancelSearch();
             if(submittedPosition!=null) {
                 if(session.Waiting) return;
-                bool unconfirmed=whiteTurn && SamePosition(submittedPosition,state);
+                bool unconfirmed=engineTurn && SamePosition(submittedPosition,state);
                 submittedPosition=null;
                 if(unconfirmed) {
                     EgaroucidFailed(state,"棋局未确认 AI 落子。");
                     return;
                 }
             }
-            if(!canAnalyze || session.Waiting || (whiteTurn?SamePosition(failedAiPosition,state):SamePosition(analyzedPosition,state))) return;
+            if(!canAnalyze || session.Waiting || (engineTurn?SamePosition(failedAiPosition,state):SamePosition(analyzedPosition,state))) return;
             if(search==null) {
                 try {
                     var engine=state.Match.Mode==GameMode.ExternalAi?
@@ -1413,11 +1430,11 @@ namespace Othello.Basic {
                     searchPosition=state;
                     searchCancellation=new CancellationTokenSource();
                     var cancellation=searchCancellation.Token;
-                    search=Task.Factory.StartNew(()=>engine.Analyze(state,cancellation),cancellation,
+                    search=Task.Factory.StartNew(()=>engine.Analyze(state,cancellation,engineTurn),cancellation,
                         TaskCreationOptions.None,TaskScheduler.Default);
                     Render();
                 } catch(Exception error) {
-                    AnalysisFailed(state,whiteTurn,error.Message);
+                    AnalysisFailed(state,engineTurn,error.Message);
                 }
                 return;
             }
@@ -1429,18 +1446,18 @@ namespace Othello.Basic {
                 var result=completed.GetAwaiter().GetResult();
                 analyzedPosition=state;
                 blackDiscDifference=result.BlackDiscDifference;
-                if(whiteTurn) {
+                if(engineTurn) {
                     if(result.UsedFallback) session.Report("EN 原等级搜索超时，本手改用限时搜索。");
                     submittedPosition=state;
                     if(state.ExternalAiTurn) session.EngineMove(result.Cell/8,result.Cell%8);
                     else session.Move(result.Cell/8,result.Cell%8);
                 } else Render();
             } catch(Exception error) {
-                AnalysisFailed(state,whiteTurn,error.Message);
+                AnalysisFailed(state,engineTurn,error.Message);
             }
         }
-        void AnalysisFailed(BoardState state,bool whiteTurn,string reason) {
-            if(whiteTurn) EgaroucidFailed(state,reason);
+        void AnalysisFailed(BoardState state,bool engineTurn,string reason) {
+            if(engineTurn) EgaroucidFailed(state,reason);
             else {
                 analyzedPosition=state;
                 blackDiscDifference=null;
@@ -1652,8 +1669,10 @@ namespace Othello.Basic {
             if(state.Status==1) return "终局 · "+GameArchive.Outcome(state);
             if(!SamePosition(oddsPosition,state)) return "实时胜率 · 计算中…";
             if(odds==null) return "实时胜率 · 暂不可用";
+            bool white=state.PlayerSide==2;
             return "实时胜率 · "+odds.Total+" 局模拟"+Environment.NewLine+
-                "玩家（黑） "+odds.Percent(odds.Black)+"   AI（白） "+odds.Percent(odds.White)+"   平局 "+odds.Percent(odds.Draw);
+                "玩家（"+(white?"白":"黑")+"） "+odds.Percent(white?odds.White:odds.Black)+
+                "   AI（"+(white?"黑":"白")+"） "+odds.Percent(white?odds.Black:odds.White)+"   平局 "+odds.Percent(odds.Draw);
         }
         void RenderAiSummary(BoardState state,bool aiMode) {
             int height=aiMode?77:49;
@@ -1744,6 +1763,12 @@ namespace Othello.Basic {
             liveOdds.Enabled=active&&aiMode;
             liveOdds.Visible=pageMode==EgaroucidModeIndex||aiMode;
             bool ready=active&&synced&&!session.Waiting&&match!=null&&!state.Standby;
+            bool sideMode=match!=null&&(match.Mode==GameMode.Challenge||match.Mode==GameMode.ExternalAi);
+            bool playerWhite=state!=null&&state.PlayerSide==2;
+            switchSide.Visible=sideMode||pageMode==1||pageMode==EgaroucidModeIndex;
+            switchSide.Enabled=ready&&sideMode&&match.HasPlayerSide;
+            string sideText=sideMode&&!match.HasPlayerSide?"执白需更新固件":playerWhite?"执黑开局":"执白开局";
+            if(switchSide.Text!=sideText) switchSide.Text=sideText;
             startGame.Enabled=ready&&!legacyTimed&&match.Phase==GamePhase.Finished;
             pauseGame.Enabled=ready&&match.Phase==GamePhase.Running;
             resumeGame.Enabled=ready&&!legacyTimed&&match.Phase==GamePhase.Paused;
@@ -1788,8 +1813,8 @@ namespace Othello.Basic {
                 state.Status==1?GameArchive.Outcome(state):
                 match!=null&&match.Phase==GamePhase.Paused?"对局已暂停":
                 match!=null&&match.Phase==GamePhase.Editing?"棋盘编辑":
-                egaroucidTurn?"当前回合：Egaroucid（白方）":
-                state.ComputerTurn?"当前回合：电脑（白方）":"当前回合："+(state.Turn==1?"黑方":"白方");
+                egaroucidTurn?"当前回合：Egaroucid（"+(playerWhite?"黑方":"白方")+"）":
+                state.ComputerTurn?"当前回合：电脑（"+(playerWhite?"黑方":"白方")+"）":"当前回合："+(state.Turn==1?"黑方":"白方");
             turn.ForeColor=state==null||!synced?Muted:
                 state.Status==1?Accent:
                 editing?Color.FromArgb(194,65,12):
@@ -1800,9 +1825,10 @@ namespace Othello.Basic {
             string stage=match!=null&&match.Stage!=0 ? " · 第 "+match.Stage+"/4 关 ×"+(match.Stage/2m).ToString("0.#") : "";
             string scoreLabel=stage.Length!=0 ? "本关" : "本局";
             string modeTitle=match==null?"":GameArchive.ModeName(match.Mode);
-            if(aiMode) modeTitle=GameArchive.ModeName(GameMode.ExternalAi)+" · 玩家执黑";
+            string playerSide=" · 玩家执"+(playerWhite?"白":"黑");
+            if(aiMode) modeTitle=GameArchive.ModeName(GameMode.ExternalAi)+playerSide;
             else if(match!=null&&match.Mode==GameMode.Challenge)
-                modeTitle=match.ActiveMode==GameMode.Casual?"闯关结算":state.ComputerOpponent?"闯关（人机）":"闯关";
+                modeTitle=(match.ActiveMode==GameMode.Casual?"闯关结算":state.ComputerOpponent?"闯关（人机）":"闯关")+playerSide;
             bool timed=match!=null&&match.Mode==GameMode.Timed;
             int clockHeight=timed?24:0;
             if(clockRow.Height!=clockHeight) clockRow.Height=clockHeight;
