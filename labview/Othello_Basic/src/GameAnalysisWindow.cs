@@ -8,8 +8,8 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace Othello.Basic {
-    internal sealed class GameAnalysisWindow : Form {
-        readonly BoardView board=new BoardView { Dock=DockStyle.Fill, Enabled=false };
+    internal sealed class GameAnalysisView : UserControl {
+        readonly BoardView board=new BoardView { Dock=DockStyle.Fill, Enabled=false, MinimumSize=Size.Empty };
         readonly ListView moves=new ListView { Dock=DockStyle.Fill, View=View.Details,
             FullRowSelect=true, HideSelection=false, MultiSelect=false };
         readonly Label status=new Label { Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft };
@@ -18,11 +18,10 @@ namespace Othello.Basic {
         readonly GameRecord game;
         readonly Func<string> enginePath;
 
-        internal GameAnalysisWindow(GameRecord game,Func<string> enginePath) {
+        internal GameAnalysisView(GameRecord game,Func<string> enginePath) {
             this.game=game;this.enginePath=enginePath;
-            Text="对局分析 · "+GameArchive.ModeName(game.Mode);
-            StartPosition=FormStartPosition.CenterParent;
-            ClientSize=new Size(1040,540);MinimumSize=new Size(990,460);
+            Name="gameAnalysisView";
+            Dock=DockStyle.Fill;
             BackColor=OthelloPanel.Canvas;
             Font=new Font("Microsoft YaHei UI",10);
             var layout=new TableLayoutPanel { Dock=DockStyle.Fill,ColumnCount=2,RowCount=3,Padding=new Padding(12) };
@@ -39,8 +38,8 @@ namespace Othello.Basic {
             layout.Controls.Add(board,0,1);layout.Controls.Add(moves,1,1);
             layout.Controls.Add(status,0,2);layout.SetColumnSpan(status,2);
             Controls.Add(layout);
-            moves.Columns.Add("局面",96);moves.Columns.Add("实战落点",86);moves.Columns.Add("引擎建议",86);
-            moves.Columns.Add("黑方子差",86);moves.Columns.Add("黑胜",61);moves.Columns.Add("白胜",61);moves.Columns.Add("平局",61);
+            moves.Columns.Add("局面",82);moves.Columns.Add("实战落点",76);moves.Columns.Add("引擎建议",80);
+            moves.Columns.Add("黑方子差",76);moves.Columns.Add("黑胜",54);moves.Columns.Add("白胜",54);moves.Columns.Add("平局",54);
 
             foreach(var frame in game.Frames) {
                 var current=frame.ToBoard();
@@ -55,7 +54,6 @@ namespace Othello.Basic {
             moves.SelectedIndexChanged+=delegate {
                 if(moves.SelectedIndices.Count!=0) ShowPosition(moves.SelectedIndices[0]);
             };
-            Shown+=Analyze;
         }
 
         void ShowPosition(int index) {
@@ -66,7 +64,7 @@ namespace Othello.Basic {
             board.Invalidate();
         }
 
-        async void Analyze(object sender,EventArgs args) {
+        internal async void StartAnalysis() {
             if(moves.Items.Count==0) return;
             moves.Items[0].Selected=true;
             ShowPosition(0);

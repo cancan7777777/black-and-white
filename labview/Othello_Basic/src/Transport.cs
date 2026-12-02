@@ -30,6 +30,7 @@ namespace Othello.Basic {
         static readonly Lazy<IntPtr> SimulatorModule = new Lazy<IntPtr>(LoadSimulator);
         [DllImport(SimulatorLibrary,CallingConvention=CallingConvention.Cdecl)] static extern IntPtr sim_create();
         [DllImport(SimulatorLibrary,CallingConvention=CallingConvention.Cdecl)] static extern void sim_destroy(IntPtr game);
+        [DllImport(SimulatorLibrary,CallingConvention=CallingConvention.Cdecl)] static extern void sim_set_active(IntPtr game,int active);
         [DllImport(SimulatorLibrary,CallingConvention=CallingConvention.Cdecl,CharSet=CharSet.Ansi)] static extern int sim_exchange(IntPtr game,string request,StringBuilder response,uint capacity);
         [DllImport(SimulatorLibrary,CallingConvention=CallingConvention.Cdecl,CharSet=CharSet.Ansi)]
         static extern int sim_win_rates(string cells,int turn,uint seed,uint games,out uint black,out uint white);
@@ -72,6 +73,7 @@ namespace Othello.Basic {
             string text=reply.ToString(); int half=text.Length/2;
             if(Received!=null) { Received(text.Substring(0,half)); Received(text.Substring(half)); }
         }
+        internal void SetActive(bool active) { sim_set_active(game,active?1:0); }
         public void Dispose() { if(game!=IntPtr.Zero) { sim_destroy(game); game=IntPtr.Zero; } }
     }
     public sealed class SerialSettings {

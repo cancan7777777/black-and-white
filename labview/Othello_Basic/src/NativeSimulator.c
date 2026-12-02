@@ -7,23 +7,41 @@
 typedef struct {
     OtMatch match;
     OtStateFormat format;
+    DWORD last_wall_tick;
+    uint32_t match_tick;
+    uint8_t running;
 } Simulator;
+
+static void sync_simulator_clock(Simulator *sim) {
+    DWORD now = GetTickCount();
+    if (sim->running) sim->match_tick += (uint32_t)(now - sim->last_wall_tick);
+    sim->last_wall_tick = now;
+}
 
 __declspec(dllexport) void * __cdecl sim_create(void) {
     Simulator *sim = (Simulator *)malloc(sizeof(Simulator));
     if (sim != NULL) {
         sim->format = OT_FORMAT_BASIC;
         ot_match_init(&sim->match);
-        (void)ot_match_tick(&sim->match, GetTickCount());
+        sim->match_tick = sim->last_wall_tick = GetTickCount();
+        sim->running = 1u;
+        (void)ot_match_tick(&sim->match, sim->match_tick);
     }
     return sim;
 }
 __declspec(dllexport) void __cdecl sim_destroy(void *handle) { free(handle); }
+__declspec(dllexport) void __cdecl sim_set_active(void *handle, int active) {
+    Simulator *sim = (Simulator *)handle;
+    if (sim == NULL) return;
+    sync_simulator_clock(sim);
+    sim->running = active != 0;
+}
 __declspec(dllexport) int __cdecl sim_exchange(void *handle, const char *request,
                                             char *response, unsigned capacity) {
     Simulator *sim = (Simulator *)handle;
     if (sim == NULL || request == NULL || response == NULL || capacity < OT_LINE_MAX) return -1;
-    (void)ot_match_tick(&sim->match, GetTickCount());
+    sync_simulator_clock(sim);
+    (void)ot_match_tick(&sim->match, sim->match_tick);
     return ot_match_command(&sim->match, &sim->format, request, response, capacity);
 }
 

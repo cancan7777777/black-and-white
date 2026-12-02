@@ -316,6 +316,68 @@ namespace Othello.Basic {
         [DllImport("user32.dll")]
         static extern short GetKeyState(int nVirtKey);
         internal enum Tone { Normal,Primary,Warm,WarmOutline,Danger,Selected }
+        sealed class ModeCard : Button {
+            static readonly Lazy<Bitmap> Art=new Lazy<Bitmap>(delegate {
+                using(var stream=typeof(ModeCard).Assembly.GetManifestResourceStream("Othello.ModeIllustrations")) {
+                    if(stream==null) return null;
+                    using(var source=new Bitmap(stream)) return new Bitmap(source);
+                }
+            });
+            readonly int choice;
+            readonly string description;
+            bool hovered;
+            internal ModeCard(int choice,string title,string description) {
+                this.choice=choice;this.description=description;
+                Name="enterMode"+choice;Text=title;AccessibleDescription=description;
+                FlatStyle=FlatStyle.Flat;Cursor=Cursors.Hand;
+                Dock=DockStyle.Fill;Margin=new Padding(4,4,8,8);
+                SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
+                    ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+            }
+            protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e);hovered=true;Invalidate(); }
+            protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e);hovered=false;Invalidate(); }
+            protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e);Invalidate(); }
+            protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e);Invalidate(); }
+            protected override void OnPaint(PaintEventArgs e) {
+                if(Width<30||Height<30) return;
+                var g=e.Graphics;
+                g.Clear(Canvas);
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                bool highlight=Enabled&&(hovered||Focused);
+                var bounds=new RectangleF(1,1,Width-3,Height-3);
+                using(var outline=BoardView.Rounded(bounds,11))
+                using(var fill=new SolidBrush(highlight?Color.FromArgb(247,250,255):Color.White))
+                using(var border=new Pen(highlight?Accent:Edge,highlight?1.5f:1f)) {
+                    g.FillPath(fill,outline);
+                    var atlas=Art.Value;
+                    int artSize=Math.Min(Height-14,(int)(Width*.43));
+                    if(atlas!=null && artSize>0) {
+                        int cell=atlas.Width/2;
+                        var crop=new Rectangle(choice%2*cell,choice/2*cell,cell,cell);
+                        var image=new Rectangle(Width-artSize-10,(Height-artSize)/2,artSize,artSize);
+                        var saved=g.Save();
+                        using(var mask=BoardView.Rounded(image,8)) {
+                            g.SetClip(mask);
+                            g.DrawImage(atlas,image,crop,GraphicsUnit.Pixel);
+                        }
+                        g.Restore(saved);
+                    }
+                    g.DrawPath(border,outline);
+                    int textWidth=Math.Max(1,Width-artSize-35);
+                    int top=Math.Max(12,(Height-90)/2);
+                    using(var title=new Font("STZhongsong",18,FontStyle.Bold))
+                    using(var action=new Font(Font.FontFamily,9.5f,FontStyle.Bold)) {
+                        TextRenderer.DrawText(g,Text,title,new Rectangle(18,top,textWidth,33),
+                            Enabled?Ink:DisabledInk,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+                        TextRenderer.DrawText(g,description,Font,new Rectangle(19,top+34,textWidth,25),
+                            Muted,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+                        TextRenderer.DrawText(g,"进入对弈  →",action,new Rectangle(19,top+62,textWidth,21),
+                            Enabled?Accent:DisabledInk,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+                    }
+                }
+            }
+        }
         /// <summary>Rounded button whose disabled state stays visually quiet instead of WinForms' dark disabled flat text.</summary>
         internal sealed class UiButton : Button {
             Tone tone;
@@ -550,17 +612,32 @@ namespace Othello.Basic {
         readonly ToolTip tips=new ToolTip { AutoPopDelay=8000,InitialDelay=450,ReshowDelay=150 };
         readonly Label boardHint=new Label(),colLabel=Label("列 (D)");
         readonly Label[] serialLabels=new[]{ Label("COM 端口"),Label("波特率 (Bd)"),Label("数据位"),Label("校验"),Label("停止位") };
-        readonly HostSession session=new HostSession();
+        sealed class OfflineGame : IDisposable {
+            internal readonly HostSession Session=new HostSession();
+            internal readonly SimulatedTransport Device=new SimulatedTransport();
+            internal int Row=3,Column=4;
+            internal void Open() { Session.Connect(Device); }
+            public void Dispose() { Session.Dispose(); }
+        }
+        readonly HostSession serialSession=new HostSession();
+        readonly OfflineGame[] offlineGames=new OfflineGame[4];
+        readonly GameArchive[] offlineRecorders=new GameArchive[4];
+        HostSession session;
+        GameArchive recorder;
+        int offlineMode=-1;
+        int? queuedSerialMode;
+        bool serialModeInFlight;
         readonly GameArchive archive;
         readonly Func<SerialSettings,ITransport> serialFactory;
         readonly BoardView board=new BoardView();
         readonly ComboBox mode=new ComboBox(),ports=new ComboBox(),baud=new ComboBox(),bits=new ComboBox(),parity=new ComboBox(),stops=new ComboBox();
         readonly UiButton connect=new UiButton(),disconnect=new UiButton(),refresh=new UiButton(),move=new UiButton(),finish=new UiButton();
         readonly UiButton startGame=new UiButton(),pauseGame=new UiButton(),resumeGame=new UiButton(),endGame=new UiButton();
-        readonly UiButton restartGame=new UiButton(),applyMode=new UiButton(),toggleEdit=new UiButton(),editCell=new UiButton();
+        readonly UiButton restartGame=new UiButton(),applyMode=new UiButton { Name="applyNewGame" };
+        readonly UiButton toggleEdit=new UiButton(),editCell=new UiButton();
         readonly UiButton navHome=new UiButton { Name="navHome" },navMatch=new UiButton { Name="navMatch" };
         readonly UiButton navReplay=new UiButton { Name="navReplay" },navSettings=new UiButton { Name="navSettings" };
-        readonly UiButton[] modeEntries=new UiButton[4];
+        readonly ModeCard[] modeEntries=new ModeCard[4];
         readonly UiButton undo=new UiButton();
         readonly ComboBox gameMode=new ComboBox(),piece=new ComboBox();
         readonly NumericUpDown limit=new NumericUpDown { Minimum=1,Maximum=3600,Value=180 };
@@ -610,14 +687,16 @@ namespace Othello.Basic {
             Environment.SpecialFolder.LocalApplicationData),"Othello.Basic","Games"))) { }
         internal OthelloPanel(GameArchive archive,Func<SerialSettings,ITransport> serialFactory=null) {
             this.archive=archive;
+            session=serialSession;
+            recorder=archive;
             this.serialFactory=serialFactory??(settings=>new SerialTransport(settings));
             keyHookProc=OnGetMessageHook;
             Size=new Size(1060,720);MinimumSize=new Size(1000,660);
             BackColor=Canvas;ForeColor=Ink;Font=new Font("Microsoft YaHei UI",10);
             Build();
-            session.Dispatch=delegate(Action action) { if(!IsDisposed && IsHandleCreated) BeginInvoke(action); };
-            session.Changed+=Render;
-            timer.Interval=100;timer.Tick+=delegate { session.Tick(); TickEgaroucid(); TickLiveOdds(); };
+            serialSession.Dispatch=delegate(Action action) { if(!IsDisposed && IsHandleCreated) BeginInvoke(action); };
+            serialSession.Changed+=RenderSerial;
+            timer.Interval=100;timer.Tick+=delegate { session.Tick(); StartQueuedSerialMode(); TickEgaroucid(); TickLiveOdds(); };
             Render();
         }
         internal static Label Label(string text) {
@@ -829,27 +908,26 @@ namespace Othello.Basic {
         Control BuildMenu() {
             var page=Grid(1,54,0);
             page.Name="menuPage";
-            page.Padding=new Padding(12,0,12,8);
+            page.Padding=new Padding(8,0,4,4);
+            var menuHeader=Grid(2,0);
+            menuHeader.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,224);
             var heading=Label("选择对弈模式");
-            heading.Font=new Font(Font.FontFamily,20,FontStyle.Bold);
+            heading.Font=new Font("STZhongsong",22,FontStyle.Bold);
             heading.ForeColor=Ink;
-            page.Controls.Add(heading,0,0);
+            heading.Padding=new Padding(4,0,0,0);
+            var records=new UiButton { Name="openReplay" };
+            Button(records,"棋谱回放与 AI 分析",delegate { Safe(OpenArchive); });
+            records.Margin=new Padding(4,7,8,7);
+            menuHeader.Controls.Add(heading,0,0);
+            menuHeader.Controls.Add(records,1,0);
+            page.Controls.Add(menuHeader,0,0);
             var modes=Grid(2,0,0);
             for(int i=0;i<modeEntries.Length;i++) {
                 int choice=i;
-                var card=Card(Grid(1,0,48));
-                card.Margin=new Padding(0,0,10,10);
-                card.Padding=new Padding(10);
-                var entry=new UiButton { Name="enterMode"+i,Font=new Font(Font.FontFamily,16,FontStyle.Bold) };
+                var entry=new ModeCard(i,ModeTitles[i],ModeDetails[i]);
                 modeEntries[i]=entry;
-                Button(entry,ModeTitles[i],delegate { EnterMode(choice); });
-                var description=Label(ModeDetails[i]);
-                description.Padding=new Padding(6,0,0,0);
-                description.Cursor=Cursors.Hand;
-                description.Click+=delegate { if(entry.Enabled) EnterMode(choice); };
-                card.Controls.Add(entry,0,0);
-                card.Controls.Add(description,0,1);
-                modes.Controls.Add(card,i%2,i/2);
+                entry.Click+=delegate { EnterMode(choice); };
+                modes.Controls.Add(entry,i%2,i/2);
             }
             page.Controls.Add(modes,0,1);
             return page;
@@ -916,11 +994,90 @@ namespace Othello.Basic {
             HighlightNavigation(navSettings,currentPage==settingsPage);
         }
         void EnterMode(int choice) {
+            if(!active) return;
+            if(mode.SelectedIndex==0) {
+                Safe(delegate { ActivateOfflineMode(choice,false); });
+                if(offlineMode==choice) {
+                    ShowPage(matchPage);
+                    FocusBoard();
+                }
+                return;
+            }
+            queuedSerialMode=choice;
             modeSelectionPending=true;
             gameMode.SelectedIndex=choice;
             ShowPage(matchPage);
-            if(!session.Connected && !connecting && mode.SelectedIndex==0) OnConnect(this,EventArgs.Empty);
-            else Render();
+            if(!session.Connected && !connecting) OnConnect(this,EventArgs.Empty);
+            else StartQueuedSerialMode();
+            Render();
+        }
+        void ActivateOfflineMode(int choice,bool resetCurrent) {
+            int seconds=selectingAiLevel?savedSeconds:(int)limit.Value;
+            if(offlineMode==choice) {
+                if(resetCurrent) {
+                    StopEgaroucid();
+                    session.Control(GameControl.Mode,BoardMode(choice),seconds);
+                }
+                modeSelectionPending=false;
+                return;
+            }
+            var next=offlineGames[choice];
+            if(next==null) {
+                next=new OfflineGame();
+                try {
+                    next.Open();
+                    if(choice!=0) next.Session.Control(GameControl.Mode,BoardMode(choice),seconds);
+                } catch {
+                    next.Dispose();
+                    throw;
+                }
+                var observed=next.Session;
+                observed.Changed+=delegate { if(session==observed) Render(); };
+                offlineGames[choice]=next;
+                offlineRecorders[choice]=archive.NewRecorder();
+            }
+            if(offlineMode>=0) {
+                var previous=offlineGames[offlineMode];
+                previous.Row=(int)row.Value;
+                previous.Column=(int)col.Value;
+                previous.Device.SetActive(false);
+            }
+            next.Device.SetActive(true);
+            StopEgaroucid();
+            oddsPosition=oddsPending=null;
+            board.LastMove=-1;
+            board.Board=null;
+            offlineMode=choice;
+            session=next.Session;
+            recorder=offlineRecorders[choice];
+            row.Value=next.Row;
+            col.Value=next.Column;
+            modeSelectionPending=false;
+            Render();
+        }
+        static GameMode BoardMode(int choice) {
+            return choice==EgaroucidModeIndex?GameMode.ExternalAi:(GameMode)choice;
+        }
+        void StartQueuedSerialMode() {
+            if(serialModeInFlight && !serialSession.Waiting) {
+                serialModeInFlight=false;
+                if(!queuedSerialMode.HasValue) modeSelectionPending=false;
+                Render();
+            }
+            if(!queuedSerialMode.HasValue || session!=serialSession || !session.Synchronized ||
+                session.Waiting || session.State.Standby) return;
+            int choice=queuedSerialMode.Value;
+            queuedSerialMode=null;
+            var state=session.State;
+            bool alreadyActive=InEgaroucidMode(state)?choice==EgaroucidModeIndex:
+                state.Match!=null && state.Match.ActiveMode==BoardMode(choice);
+            if(alreadyActive) {
+                modeSelectionPending=false;
+                Render();
+                return;
+            }
+            serialModeInFlight=true;
+            Safe(delegate { ApplySerialMode(choice); });
         }
         void OpenArchive() {
             if(currentPage==archivePage) return;
@@ -1036,7 +1193,7 @@ namespace Othello.Basic {
             };
             AddField(settings,0,"新局模式",gameMode);
             AddField(settings,1,limitLabel,limit);
-            Button(applyMode,"设定模式",delegate { Safe(ApplyMode);FocusBoard(); },"按所选模式和参数开始新局，累计成绩会清零");
+            Button(applyMode,"开新局",delegate { Safe(ApplyMode);FocusBoard(); },"按选定模式和参数开始或进入该模式");
             settings.Controls.Add(applyMode,2,0);
             settings.SetRowSpan(applyMode,2);
             UpdateModeInput();
@@ -1153,9 +1310,17 @@ namespace Othello.Basic {
             }
         }
         void ApplyMode() {
-            if(gameMode.SelectedIndex!=EgaroucidModeIndex) {
+            int choice=gameMode.SelectedIndex;
+            if(mode.SelectedIndex==0) {
+                if(choice==EgaroucidModeIndex) new EgaroucidEngine(ReadEgaroucidPath(),(int)limit.Value);
+                ActivateOfflineMode(choice,true);
+            }
+            else ApplySerialMode(choice);
+        }
+        void ApplySerialMode(int choice) {
+            if(choice!=EgaroucidModeIndex) {
                 StopEgaroucid();
-                session.Control(GameControl.Mode,(GameMode)gameMode.SelectedIndex,(int)limit.Value);
+                session.Control(GameControl.Mode,BoardMode(choice),selectingAiLevel?savedSeconds:(int)limit.Value);
                 return;
             }
             var engine=new EgaroucidEngine(ReadEgaroucidPath(),(int)limit.Value);
@@ -1164,9 +1329,10 @@ namespace Othello.Basic {
             if(session.SupportsExternalAi) {
                 session.Control(GameControl.Mode,GameMode.ExternalAi,savedSeconds);
             } else {
-                session.Control(GameControl.Mode,GameMode.Casual,savedSeconds);
                 requestedLegacyEngine=engine;
                 modeBeforeRequest=before;
+                try { session.Control(GameControl.Mode,GameMode.Casual,savedSeconds); }
+                catch { requestedLegacyEngine=null;modeBeforeRequest=null;throw; }
             }
         }
         static bool Casual(BoardState state) {
@@ -1207,14 +1373,16 @@ namespace Othello.Basic {
             aiFailure="EN 未落子。"+reason+" 可刷新棋盘重试。";
             session.Report(aiFailure);
         }
+        void ResolveLegacyEngine(BoardState state) {
+            if(requestedLegacyEngine==null || session.Waiting) return;
+            if(session.Synchronized && Casual(state) && state.Match.Phase==GamePhase.Running &&
+                modeBeforeRequest!=null && modeBeforeRequest.Match!=null && state.Match.Round!=modeBeforeRequest.Match.Round)
+                legacyEngine=requestedLegacyEngine;
+            requestedLegacyEngine=null;
+            modeBeforeRequest=null;
+        }
         void TickEgaroucid() {
             var state=session.State;
-            if(requestedLegacyEngine!=null && !session.Waiting) {
-                if(session.Synchronized && Casual(state) && state.Match.Phase==GamePhase.Running && state.Match.Round!=modeBeforeRequest.Match.Round)
-                    legacyEngine=requestedLegacyEngine;
-                requestedLegacyEngine=null;modeBeforeRequest=null;
-                Render();
-            }
             if(!session.Synchronized) { CancelSearch(); return; }
             if(!Casual(state)) legacyEngine=null;
             bool whiteTurn=EgaroucidTurn(state);
@@ -1272,7 +1440,12 @@ namespace Othello.Basic {
             }
         }
         void Command(GameControl command) {
-            Safe(delegate { session.Control(command); });
+            Safe(delegate {
+                if(offlineMode>=0 && (command==GameControl.Start || command==GameControl.Restart) &&
+                    session.State.Match.ActiveMode!=BoardMode(offlineMode)) {
+                    session.Control(GameControl.Mode,BoardMode(offlineMode),savedSeconds);
+                } else session.Control(command);
+            });
         }
         static bool IsInside(Control control,IntPtr hwnd) {
             return hwnd!=IntPtr.Zero && control.IsHandleCreated && (hwnd==control.Handle || IsChild(control.Handle,hwnd));
@@ -1390,9 +1563,27 @@ namespace Othello.Basic {
         public void Shutdown() {
             stopped=true;
             if(InvokeRequired) { if(IsHandleCreated) BeginInvoke(new Action(Shutdown));return; }
-            active=false;RemoveKeyHook();connectionAttempt++;connecting=false;timer.Stop();StopEgaroucid();session.Disconnect();modeSelectionPending=false;ShowPage(menuPage);Render();
+            active=false;RemoveKeyHook();timer.Stop();CloseConnections();ShowPage(menuPage);Render();
         }
-        void Disconnect() { connectionAttempt++;connecting=false;StopEgaroucid();Safe(session.Disconnect); }
+        void Disconnect() { Safe(CloseConnections); }
+        void CloseConnections() {
+            connectionAttempt++;
+            connecting=false;
+            queuedSerialMode=null;
+            serialModeInFlight=false;
+            modeSelectionPending=false;
+            StopEgaroucid();
+            session=serialSession;
+            recorder=archive;
+            offlineMode=-1;
+            for(int i=0;i<offlineGames.Length;i++) {
+                if(offlineGames[i]!=null) offlineGames[i].Dispose();
+                offlineGames[i]=null;
+                offlineRecorders[i]=null;
+            }
+            serialSession.Disconnect();
+        }
+        void RenderSerial() { if(session==serialSession) Render(); }
         void RefreshPorts() {
             string current=ports.Text;
             string[] available=SerialPort.GetPortNames();
@@ -1404,13 +1595,14 @@ namespace Othello.Basic {
         void OnConnect(object sender,EventArgs args) {
             if(connecting || !active) return;
             if(currentPage==menuPage) ShowPage(matchPage);
+            if(mode.SelectedIndex==0) {
+                Safe(delegate { ActivateOfflineMode(0,false); });
+                return;
+            }
             try {
-                ITransport device;
-                if(mode.SelectedIndex==0) device=new SimulatedTransport();
-                else {
-                    SerialSettings settings=new SerialSettings { Port=ports.Text.Trim(),Baud=int.Parse(baud.Text),DataBits=int.Parse(bits.Text),Parity=(Parity)Enum.Parse(typeof(Parity),parity.Text),StopBits=stops.Text=="1"?StopBits.One:stops.Text=="2"?StopBits.Two:StopBits.OnePointFive };
-                    settings.Validate();device=serialFactory(settings);
-                }
+                SerialSettings settings=new SerialSettings { Port=ports.Text.Trim(),Baud=int.Parse(baud.Text),DataBits=int.Parse(bits.Text),Parity=(Parity)Enum.Parse(typeof(Parity),parity.Text),StopBits=stops.Text=="1"?StopBits.One:stops.Text=="2"?StopBits.Two:StopBits.OnePointFive };
+                settings.Validate();
+                var device=serialFactory(settings);
                 int attempt=++connectionAttempt;connecting=true;Render();
                 ThreadPool.QueueUserWorkItem(delegate {
                     Exception failure=null;
@@ -1506,6 +1698,7 @@ namespace Othello.Basic {
             bool connected=session.Connected,synced=session.Synchronized;
             bool realSerial=mode.SelectedIndex==1;
             BoardState state=session.State;
+            ResolveLegacyEngine(state);
             MatchState match=state==null?null:state.Match;
             bool legacyTimed=match!=null && match.LegacyTimedMode;
             bool aiMode=InEgaroucidMode(state);
@@ -1520,13 +1713,13 @@ namespace Othello.Basic {
             }
             int pageMode=Math.Max(0,gameMode.SelectedIndex);
             string title=ModeTitles[pageMode];
-            string detail=!connected?"连接后可开局":state!=null&&state.Standby?"按实体 S4 开局":
-                modeSelectionPending?"点击右侧「设定模式」开新局":ModeDetails[pageMode];
+            string detail=!connected?"连接后可开局":state!=null&&state.Standby?"按实体 S4 后自动进入所选模式":
+                queuedSerialMode.HasValue||session.Waiting&&modeSelectionPending?"等待板端确认模式":ModeDetails[pageMode];
             if(pageTitle.Text!=title) pageTitle.Text=title;
             if(pageDetail.Text!=detail) pageDetail.Text=detail;
-            if(state==null) archive.ResetConnection();
+            if(state==null) recorder.ResetConnection();
             string archiveError=null;
-            try { archive.Observe(state,mode.SelectedIndex==0,aiMode&&Casual(state)); }
+            try { recorder.Observe(state,offlineMode>=0,aiMode&&Casual(state),offlineMode<0); }
             catch(IOException error) { archiveError=error.Message; }
             catch(UnauthorizedAccessException error) { archiveError=error.Message; }
             mode.Enabled=!connected&&!connecting&&active;
@@ -1619,6 +1812,14 @@ namespace Othello.Basic {
             RenderAiSummary(state,aiMode);
             string text=session.LogText;if(log.Text!=text) { log.Text=text;log.SelectionStart=log.TextLength;log.ScrollToCaret(); }
         }
-        protected override void Dispose(bool disposing) { if(disposing) { connectionAttempt++;stopped=true;RemoveKeyHook();timer.Dispose();tips.Dispose();StopEgaroucid();session.Dispose(); }base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) {
+            if(disposing && !IsDisposed) {
+                active=false;stopped=true;
+                RemoveKeyHook();timer.Dispose();tips.Dispose();
+                serialSession.Changed-=RenderSerial;
+                CloseConnections();
+            }
+            base.Dispose(disposing);
+        }
     }
 }
