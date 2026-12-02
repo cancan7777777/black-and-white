@@ -84,7 +84,7 @@ class BasicTests {
                 board.BackColor==System.Drawing.Color.FromArgb(26,36,54) &&
                 ((OthelloPanel.UiButton)home).ButtonTone==OthelloPanel.Tone.Selected,
                 "menu, navigation and board use the slate theme");
-            replayTab.PerformClick();
+            FindControl<Button>(panel,b=>b.Name=="openReplay").PerformClick();
             var archivePage=FindControl<Control>(panel,c=>c.Name=="archivePage");
             Check(archivePage.Visible && !board.Visible &&
                 FindControl<Label>(archivePage,l=>l.Text=="还没有已保存的棋局")!=null,
@@ -135,28 +135,50 @@ class BasicTests {
             current.PerformClick();
             Check(board.Visible && board.Board.Revision==lastRevision,"returning from replay restores the live match view");
             var pageTitle=FindControl<Label>(panel,l=>l.Name=="pageTitle");
+            string casualCells=board.Board.Cells;
             home.PerformClick();
             FindControl<Button>(panel,b=>b.Name=="enterMode2").PerformClick();
-            Check(pageTitle.Text=="双钟计时" && FindControl<NumericUpDown>(panel,n=>n.Visible&&n.Maximum==3600).Value==45 &&
-                board.Board.Revision==lastRevision,"timed page shows its settings and preserves the current match");
+            Check(pageTitle.Text=="双钟计时" && board.Board.Match.Mode==GameMode.Timed &&
+                board.Board.Match.BlackRemainingMs==45000 && board.Board.Cells==InitialBoard(),
+                "timed card immediately starts an independent game using the chosen double clock");
+            move.PerformClick();
+            var timed=board.Board;
+            Check(timed.Black==4 && timed.White==1 && timed.Turn==2,"timed game accepts a move immediately");
             home.PerformClick();
             FindControl<Button>(panel,b=>b.Name=="enterMode3").PerformClick();
-            Check(pageTitle.Text=="AI 对弈" && FindControl<NumericUpDown>(panel,n=>n.Visible&&n.Maximum==60).Value==14,
-                "AI page shows the chosen engine level");
+            Check(pageTitle.Text=="AI 对弈" && board.Board.Match.Mode==GameMode.ExternalAi &&
+                board.Board.Cells==InitialBoard() && FindControl<NumericUpDown>(panel,n=>n.Visible&&n.Maximum==60).Value==14,
+                "AI card starts a fresh AI board using the chosen engine level");
+            WaitForUi(1200);
             home.PerformClick();
-            current.PerformClick();
-            Check(pageTitle.Text=="普通对弈" && board.Board.Revision==lastRevision,"return to match restores the confirmed mode");
+            FindControl<Button>(panel,b=>b.Name=="enterMode2").PerformClick();
+            WaitForUi(280);
+            Check(board.Board.Cells==timed.Cells && board.Board.Revision==timed.Revision &&
+                board.Board.Match.WhiteRemainingMs.Value>timed.Match.WhiteRemainingMs.Value-1000,
+                "time spent in another mode does not run down the saved clock");
+            home.PerformClick();
+            FindControl<Button>(panel,b=>b.Name=="enterMode0").PerformClick();
+            Check(pageTitle.Text=="普通对弈" && board.Board.Revision==lastRevision && board.Board.Cells==casualCells,
+                "returning to the casual card restores the previous game instead of resetting it");
             var modes=FindControl<ComboBox>(panel, control=>control.Items.Contains("闯关"));
-            var apply=FindControl<Button>(panel, button=>button.Text=="设定模式");
             Check(modes.Items.Count==4 && modes.Items.Contains("AI 对弈"),
                 "there is one AI entry alongside casual, challenge and timed modes");
-            modes.SelectedIndex=1; apply.PerformClick();
+            home.PerformClick();
+            FindControl<Button>(panel,b=>b.Name=="enterMode1").PerformClick();
             WaitForPanel(()=>board.Board.ComputerOpponent && board.Board.Match.Stage==1 && board.Board.Match.Score==1m && move.Enabled,
                 "challenge panel starts at stage one with the half-point coefficient");
             move.PerformClick();
             WaitForPanel(()=>board.Board.ComputerTurn && !move.Enabled,"panel waits for the computer after the black move");
             WaitForPanel(()=>board.Board.Turn==1 && board.Board.Black==3 && board.Board.White==3 && move.Enabled,
                 "panel receives the automatic white move without another click");
+            var challenge=board.Board;
+            home.PerformClick();
+            FindControl<Button>(panel,b=>b.Name=="enterMode0").PerformClick();
+            home.PerformClick();
+            FindControl<Button>(panel,b=>b.Name=="enterMode1").PerformClick();
+            Check(board.Board.Cells==challenge.Cells && board.Board.Match.Stage==challenge.Match.Stage &&
+                board.Board.Match.TotalScore==challenge.Match.TotalScore,
+                "returning to challenge preserves its board, stage and total");
             Check(undo.Enabled,"the firmware enables the undo button after a confirmed move");
             keyDown.Invoke(board,new object[]{new KeyEventArgs(Keys.Control|Keys.Z)});
             WaitForPanel(()=>board.Board.Cells==InitialBoard() && board.Board.Turn==1 && !undo.Enabled,
@@ -427,7 +449,7 @@ class BasicTests {
                 panel.Start();
                 var connect=FindControl<Button>(panel,b=>b.Text=="连接");
                 var disconnect=FindControl<Button>(panel,b=>b.Text=="断开");
-                var apply=FindControl<Button>(panel,b=>b.Text=="设定模式");
+                var apply=FindControl<Button>(panel,b=>b.Name=="applyNewGame");
                 var move=FindControl<Button>(panel,b=>b.Text=="确认落子");
                 var pause=FindControl<Button>(panel,b=>b.Text=="暂停");
                 var resume=FindControl<Button>(panel,b=>b.Text=="继续");
@@ -541,8 +563,11 @@ class BasicTests {
             int unreadable;
             var completed=archive.Load(out unreadable).Find(record=>record.Mode==GameMode.ExternalAi&&record.Result==GameResult.Board);
             Check(completed!=null && unreadable==0,"a completed AI game is available for review");
-            using(var review=new GameAnalysisWindow(completed,()=>enginePath)) {
+            using(var review=new Form { ClientSize=new System.Drawing.Size(1050,540) })
+            using(var analysis=new GameAnalysisView(completed,()=>enginePath)) {
+                review.Controls.Add(analysis);
                 review.Show();
+                analysis.StartAnalysis();
                 var list=FindControl<ListView>(review,l=>true);
                 WaitForPanel(()=>list.Items.Count>1 && list.Items[0].SubItems[2].Text!="—",
                     "a saved opening is evaluated by the real engine",12000);
@@ -553,8 +578,11 @@ class BasicTests {
                 Check(FindControl<BoardView>(review,b=>true).Board.Status==1,"selecting the final row shows the recorded final board");
                 review.Close();
             }
-            using(var review=new GameAnalysisWindow(completed,null)) {
+            using(var review=new Form { ClientSize=new System.Drawing.Size(1050,540) })
+            using(var analysis=new GameAnalysisView(completed,null)) {
+                review.Controls.Add(analysis);
                 review.Show();
+                analysis.StartAnalysis();
                 WaitForPanel(()=>FindControl<Label>(review,l=>l.Text.StartsWith("分析完成"))!=null,
                     "review completes without an engine by evaluating every recorded turn",15000);
                 var list=FindControl<ListView>(review,l=>true);
@@ -581,27 +609,26 @@ class BasicTests {
                 panel.CreateControl();panel.Start();
                 FindControl<ComboBox>(panel,c=>c.Items.Contains("真实串口")).SelectedItem="真实串口";
                 FindControl<ComboBox>(panel,c=>c.DropDownStyle==ComboBoxStyle.DropDown).Text="COM37";
-                FindControl<Button>(panel,b=>b.Text=="连接").PerformClick();
+                FindControl<Button>(panel,b=>b.Name=="enterMode1").PerformClick();
                 var move=FindControl<Button>(panel,b=>b.Text=="确认落子");
                 var start=FindControl<Button>(panel,b=>b.Text=="开始");
-                var apply=FindControl<Button>(panel,b=>b.Text=="设定模式");
+                var apply=FindControl<Button>(panel,b=>b.Name=="applyNewGame");
                 var board=FindControl<BoardView>(panel,b=>true);
                 WaitForPanel(()=>serial.Last!=null && serial.Last.StartsWith("@SYNC8,1,"),"the panel requests standby-aware synchronization");
                 serial.Inject(Protocol.Frame("@GAME7,1,2,0,1,0,0,"+new string('0',64)+",0,3,1,0,0,0,0,0,3,180,0,0,0,0,0,1"));
                 WaitForPanel(()=>board.Board!=null && board.Board.Standby && !move.Enabled && !start.Enabled && !apply.Enabled,
                     "the host confirms standby and disables game controls");
                 Check(FindControl<Label>(panel,l=>l.Text=="待机 · 按实体 S4 开局")!=null,"the host displays the hardware switch instruction");
+                Check(serial.Last.StartsWith("@SYNC8,"),"queued mode does not send a command while the board is in standby");
                 serial.Inject(Protocol.Frame("@GAME7,0,3,1,0,2,2,"+InitialBoard()+",0,0,2,0,0,0,0,0,0,180,0,4,0,0,0,0"));
-                WaitForPanel(()=>!board.Board.Standby && board.Board.Cells==InitialBoard() && move.Enabled && apply.Enabled,
-                    "the S4 opening broadcast unlocks the host controls and shows the starting pieces");
-                FindControl<ComboBox>(panel,c=>c.Items.Contains("闯关")).SelectedItem="闯关";
-                apply.PerformClick();
-                Check(serial.Last.StartsWith("@CTL,2,3,MODE,1,180,"),"challenge selection transmits the mode and S4 board revision");
+                WaitForPanel(()=>serial.Last.StartsWith("@CTL,2,3,MODE,1,180,"),
+                    "opening the standby board sends the queued challenge command without another click");
                 serial.Inject(Protocol.Frame("@GAME7,2,3,1,0,2,2,"+InitialBoard()+",0,0,2,0,0,0,0,0,0,180,0,4,0,0,0,0"));
                 WaitForPanel(()=>apply.Enabled && FindControl<Label>(panel,l=>l.Text.Contains("模式未生效")&&l.Text.Contains("普通"))!=null,
                     "an ordinary-mode acknowledgement is reported as a failed challenge request");
-                apply.PerformClick();
-                Check(serial.Last.StartsWith("@CTL,3,3,MODE,1,180,"),"the retained challenge selection can be sent again");
+                FindControl<Button>(panel,b=>b.Name=="navHome").PerformClick();
+                FindControl<Button>(panel,b=>b.Name=="enterMode1").PerformClick();
+                Check(serial.Last.StartsWith("@CTL,3,3,MODE,1,180,"),"the challenge card can retry the rejected mode");
                 serial.Inject(Protocol.Frame("@GAME7,3,4,1,0,2,2,"+InitialBoard()+",1,0,3,0,0,0,0,0,0,180,1,2,0,0,0,0"));
                 WaitForPanel(()=>board.Board.ComputerOpponent && board.Board.Match.Stage==1 &&
                     FindControl<Label>(panel,l=>l.Text=="已切换 · 闯关（人机）")!=null,
@@ -789,7 +816,7 @@ class BasicTests {
             Check(timed!=null && GameArchive.Outcome(timed)=="白棋胜",
                 "the archived timed round keeps the timeout loser even though black holds more discs");
             var modes=FindControl<ComboBox>(panel,c=>c.Items.Contains("计时"));
-            var apply=FindControl<Button>(panel,b=>b.Text=="设定模式");
+            var apply=FindControl<Button>(panel,b=>b.Name=="applyNewGame");
             var restart=FindControl<Button>(panel,b=>b.Text=="重开本局");
             modes.SelectedItem="计时";
             apply.PerformClick();
@@ -913,6 +940,31 @@ class BasicTests {
             "AI history uses the same sample for black wins, white wins and draws and excludes edited and unfinished games");
     }
 
+    static void CheckInterruptedSerialArchive() {
+        string folder=Path.Combine(Path.GetTempPath(),"Othello-Serial-Switch-"+Guid.NewGuid().ToString("N"));
+        var archive=new GameArchive(folder);
+        try {
+            using(var host=new HostSession()) {
+                host.Changed+=delegate { archive.Observe(host.State,false,false,true); };
+                host.Connect(new SimulatedTransport());
+                host.Move(2,3);
+                var before=host.State;
+                host.Control(GameControl.Mode,GameMode.Timed,60);
+                Check(host.State.Match.Mode==GameMode.Timed && host.State.Cells==InitialBoard(),
+                    "switching a single board starts the confirmed new mode");
+                int unreadable;
+                var records=archive.Load(out unreadable);
+                Check(unreadable==0 && records.Count==1 && records[0].Mode==GameMode.Casual &&
+                    !records[0].Simulated && records[0].Result==GameResult.Exit && records[0].Frames.Count==2 &&
+                    records[0].Frames[1].Cells==before.Cells &&
+                    GameArchive.Rank(records,GameMode.Casual).Count==0,
+                    "the displaced serial game keeps its mode and last position without adding a ranked score");
+            }
+        } finally {
+            if(Directory.Exists(folder)) Directory.Delete(folder,true);
+        }
+    }
+
     static void CheckArchive() {
         string folder=Path.Combine(Path.GetDirectoryName(typeof(BasicTests).Assembly.Location),"archive-test-"+Guid.NewGuid().ToString("N"));
         var archive=new GameArchive(folder);
@@ -965,12 +1017,18 @@ class BasicTests {
                 var step=FindControl<TrackBar>(replay,t=>true);
                 var previous=FindControl<Button>(replay,b=>b.Text=="上一步");
                 var next=FindControl<Button>(replay,b=>b.Text=="下一步");
-                var analyze=FindControl<Button>(replay,b=>b.Text=="分析对局");
+                var analyze=FindControl<Button>(replay,b=>b.Name=="analyzeGame");
                 var game=FindControl<ComboBox>(replay,c=>c.Items.Count==savedCount);
                 var source=FindControl<ComboBox>(replay,c=>c.Items.Contains("离线模拟"));
                 var rank=FindControl<ListView>(replay,t=>true);
                 Check(board.Board.Cells==InitialBoard() && !previous.Enabled && next.Enabled,"replay opens at the first confirmed frame");
                 Check(analyze!=null && analyze.Enabled,"a normally completed recording can be analyzed");
+                analyze.PerformClick();
+                var inPlace=FindControl<GameAnalysisView>(replay,v=>true);
+                Check(inPlace!=null && inPlace.Visible,"the archive analyzes the selected record in the same window");
+                FindControl<Button>(replay,b=>b.Name=="returnToReplay").PerformClick();
+                Check(inPlace.IsDisposed && FindControl<Control>(replay,c=>c.Name=="archiveReplayPage").Visible,
+                    "returning to replay cancels review and restores the timeline");
                 step.Value=step.Maximum;
                 Check(board.Board.Status==1 && previous.Enabled && !next.Enabled,"replay ends at the confirmed terminal frame");
                 game.SelectedIndex=game.Items.Count-1;
@@ -1087,6 +1145,7 @@ class BasicTests {
             CheckLegacyTimeout();
             CheckEditedReplay();
             CheckAiHistory();
+            CheckInterruptedSerialArchive();
             CheckArchive();
             Console.WriteLine("PASS "+checks+" checks: framing, modes, editor, timers, replay, ranking, reconnect, panel actions");
             return 0;

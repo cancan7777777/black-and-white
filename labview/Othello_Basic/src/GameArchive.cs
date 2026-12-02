@@ -55,24 +55,32 @@ namespace Othello.Basic {
         readonly string folder;
         readonly XmlSerializer serializer=new XmlSerializer(typeof(GameRecord));
         GameRecord current;
+        MatchState previousMatch;
         uint currentRound, lastRevision, settledRound;
         public GameArchive(string folder) { this.folder=folder; }
-        public void ResetConnection() { current=null; currentRound=lastRevision=settledRound=0; }
+        public void ResetConnection() { current=null;previousMatch=null;currentRound=lastRevision=settledRound=0; }
+        internal GameArchive NewRecorder() { return new GameArchive(folder); }
 
         public void Observe(BoardState state, bool simulated) {
             Observe(state,simulated,false);
         }
-        internal bool Observe(BoardState state,bool simulated,bool legacyAi) {
+        internal bool Observe(BoardState state,bool simulated,bool legacyAi,bool saveOnModeChange=false) {
             if(state==null || state.Match==null) return false;
             MatchState match=state.Match;
+            GameMode mode=legacyAi?GameMode.ExternalAi:match.Mode;
             if(current==null || currentRound!=match.Round || state.Revision<lastRevision) {
+                if(saveOnModeChange && current!=null && current.Mode!=mode && previousMatch!=null &&
+                    previousMatch.Phase!=GamePhase.Finished && (previousMatch.Edited || current.Frames.Any(frame=>frame.Black+frame.White>4))) {
+                    SaveCurrent(previousMatch,GameResult.Exit);
+                }
                 if(match.Phase==GamePhase.Finished) return false;
                 currentRound=match.Round;
                 lastRevision=settledRound=0;
-                current=new GameRecord { Id=Guid.NewGuid().ToString("N"), Mode=match.Mode, Simulated=simulated,
+                current=new GameRecord { Id=Guid.NewGuid().ToString("N"), Mode=mode, Simulated=simulated,
                     Complete=state.Black==2 && state.White==2 && state.Turn==1 && !match.Edited };
             }
             if(legacyAi) current.Mode=GameMode.ExternalAi;
+            previousMatch=match;
             if(lastRevision!=state.Revision) {
                 if(lastRevision!=0 && state.Revision!=lastRevision+1) current.Complete=false;
                 current.Frames.Add(new ReplayFrame { Cells=state.Cells, Revision=state.Revision,
@@ -81,8 +89,14 @@ namespace Othello.Basic {
                 lastRevision=state.Revision;
             }
             if(match.Phase!=GamePhase.Finished || settledRound==match.Round) return false;
+            SaveCurrent(match,match.Result);
+            settledRound=match.Round;
+            return true;
+        }
+
+        void SaveCurrent(MatchState match,GameResult result) {
             if(current.EndedUtc==default(DateTime)) current.EndedUtc=DateTime.UtcNow;
-            current.Result=match.Result; current.Score=match.Score; current.Total=match.TotalScore; current.Stage=match.Stage;
+            current.Result=result; current.Score=match.Score; current.Total=match.TotalScore; current.Stage=match.Stage;
             current.ElapsedMs=match.ElapsedMs; current.Edited=match.Edited;
             current.BlackRemainingMs=match.BlackRemainingMs; current.WhiteRemainingMs=match.WhiteRemainingMs;
             current.TimeoutSide=match.TimeoutSide;
@@ -95,8 +109,6 @@ namespace Othello.Basic {
                     File.Move(temporary,path);
                 } finally { if(File.Exists(temporary)) File.Delete(temporary); }
             }
-            settledRound=match.Round;
-            return true;
         }
 
         public List<GameRecord> Load(out int unreadable) {

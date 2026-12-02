@@ -11,7 +11,7 @@ namespace Othello.Basic {
         readonly TrackBar step=new TrackBar { Dock=DockStyle.Fill, TickStyle=TickStyle.None, AccessibleName="回放进度" };
         readonly Label frame=OthelloPanel.Label("");
         readonly Button previous=new OthelloPanel.UiButton(),next=new OthelloPanel.UiButton();
-        readonly Button analyze=new OthelloPanel.UiButton { Enabled=false };
+        readonly Button analyze=new OthelloPanel.UiButton { Name="analyzeGame",Enabled=false };
         readonly List<GameRecord> records;
         readonly GameMode[] rankModes;
         readonly ComboBox mode=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Dock=DockStyle.Fill, AccessibleName="排行模式" };
@@ -19,6 +19,11 @@ namespace Othello.Basic {
         readonly Button export=new OthelloPanel.UiButton();
         readonly ComboBox source=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Dock=DockStyle.Fill, AccessibleName="对局来源" };
         readonly Label rankSummary=new Label { Dock=DockStyle.Fill, TextAlign=ContentAlignment.MiddleLeft, Padding=new Padding(8,0,0,0) };
+        readonly Panel body=new Panel { Dock=DockStyle.Fill,Margin=Padding.Empty };
+        readonly Control replay,ranking;
+        readonly OthelloPanel.UiButton replayTab=new OthelloPanel.UiButton { Name="archiveReplay" };
+        readonly OthelloPanel.UiButton rankingTab=new OthelloPanel.UiButton { Name="archiveRanking" };
+        Control analysis;
 
         public ArchiveView(GameArchive archive,Func<string> enginePath=null) {
             int unreadable;
@@ -30,20 +35,10 @@ namespace Othello.Basic {
             tabs.Margin=new Padding(0,0,0,6);
             tabs.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,160);
             tabs.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,160);
-            var body=new Panel { Dock=DockStyle.Fill,Margin=Padding.Empty };
-            var replay=BuildReplay(enginePath);
-            var ranking=BuildRanking();
-            var replayTab=new OthelloPanel.UiButton { Name="archiveReplay" };
-            var rankingTab=new OthelloPanel.UiButton { Name="archiveRanking" };
-            Action<bool> selectReplay=delegate(bool selected) {
-                replay.Visible=selected;
-                ranking.Visible=!selected;
-                (selected?replay:ranking).BringToFront();
-                OthelloPanel.HighlightNavigation(replayTab,selected);
-                OthelloPanel.HighlightNavigation(rankingTab,!selected);
-            };
-            OthelloPanel.Button(replayTab,"对局回放",delegate { selectReplay(true); });
-            OthelloPanel.Button(rankingTab,"排行榜",delegate { selectReplay(false); });
+            replay=BuildReplay(enginePath);
+            ranking=BuildRanking();
+            OthelloPanel.Button(replayTab,"对局回放",delegate { ShowContent(replay); });
+            OthelloPanel.Button(rankingTab,"排行榜",delegate { ShowContent(ranking); });
             tabs.Controls.Add(replayTab,0,0);
             tabs.Controls.Add(rankingTab,1,0);
             if(unreadable>0) tabs.Controls.Add(OthelloPanel.Label("已跳过 "+unreadable+" 个无法读取的记录"),2,0);
@@ -52,7 +47,42 @@ namespace Othello.Basic {
             layout.Controls.Add(tabs,0,0);
             layout.Controls.Add(body,0,1);
             Controls.Add(layout);
-            selectReplay(true);
+            ShowContent(replay);
+        }
+
+        void ShowContent(Control page) {
+            if(analysis!=null && page!=analysis) {
+                analysis.Dispose();
+                analysis=null;
+            }
+            replay.Visible=page==replay;
+            ranking.Visible=page==ranking;
+            page.BringToFront();
+            OthelloPanel.HighlightNavigation(replayTab,page!=ranking);
+            OthelloPanel.HighlightNavigation(rankingTab,page==ranking);
+        }
+        protected override void OnVisibleChanged(EventArgs e) {
+            base.OnVisibleChanged(e);
+            if(!Visible && !Disposing && !IsDisposed && analysis!=null) ShowContent(replay);
+        }
+        void OpenAnalysis(Func<string> enginePath) {
+            var game=records[games.SelectedIndex];
+            var page=OthelloPanel.Grid(1,42,0);
+            var header=OthelloPanel.Grid(2,0);
+            header.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,148);
+            var title=OthelloPanel.Label("AI 对局分析   ·   "+GameArchive.ModeName(game.Mode));
+            title.Font=new Font(Font.FontFamily,13,FontStyle.Bold);
+            var back=new OthelloPanel.UiButton { Name="returnToReplay" };
+            OthelloPanel.Button(back,"返回回放",delegate { ShowContent(replay); });
+            header.Controls.Add(title,0,0);
+            header.Controls.Add(back,1,0);
+            page.Controls.Add(header,0,0);
+            var viewer=new GameAnalysisView(game,enginePath);
+            page.Controls.Add(viewer,0,1);
+            analysis=page;
+            body.Controls.Add(page);
+            ShowContent(page);
+            viewer.StartAnalysis();
         }
 
         Control BuildReplay(Func<string> enginePath) {
@@ -71,9 +101,7 @@ namespace Othello.Basic {
             var playback=OthelloPanel.Grid(2,0);
             OthelloPanel.Button(previous,"上一步",delegate { if(step.Value>0) step.Value--; });
             OthelloPanel.Button(next,"下一步",delegate { if(step.Value<step.Maximum) step.Value++; });
-            OthelloPanel.Button(analyze,"分析对局",delegate {
-                using(var review=new GameAnalysisWindow(records[games.SelectedIndex],enginePath)) review.ShowDialog(this);
-            },true);
+            OthelloPanel.Button(analyze,"AI 分析对局",delegate { OpenAnalysis(enginePath); },true);
             playback.Controls.Add(previous,0,0);
             playback.Controls.Add(next,1,0);
             details.Controls.Add(playback,0,5);
