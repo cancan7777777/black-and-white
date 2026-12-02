@@ -23,6 +23,7 @@ namespace Othello.Basic {
             Text="对局分析 · "+GameArchive.ModeName(game.Mode);
             StartPosition=FormStartPosition.CenterParent;
             ClientSize=new Size(1040,540);MinimumSize=new Size(990,460);
+            BackColor=OthelloPanel.Canvas;
             Font=new Font("Microsoft YaHei UI",10);
             var layout=new TableLayoutPanel { Dock=DockStyle.Fill,ColumnCount=2,RowCount=3,Padding=new Padding(12) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,42));

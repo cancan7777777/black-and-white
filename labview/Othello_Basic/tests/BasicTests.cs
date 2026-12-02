@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO.Ports;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -57,7 +58,8 @@ class BasicTests {
         }
     }
     static void CheckPanel() {
-        using (var panel = new OthelloPanel()) {
+        string folder=Path.Combine(Path.GetTempPath(),"Othello-Navigation-"+Guid.NewGuid().ToString("N"));
+        using (var panel = new OthelloPanel(new GameArchive(folder))) {
             panel.CreateControl();
             var connect = FindControl<Button>(panel, button => button.Text == "连接");
             var move = FindControl<Button>(panel, button => button.Text == "确认落子");
@@ -75,7 +77,23 @@ class BasicTests {
             Check(panel.Stopped && !connect.Enabled && !move.Enabled, "controls are disabled until VI calls Start");
             panel.Start();
             Check(FindControl<Control>(panel,c=>c.Name=="menuPage").Visible && !board.Visible,"the VI opens the mode menu");
-            FindControl<Button>(panel,b=>b.Name=="openSettings").PerformClick();
+            var home=FindControl<Button>(panel,b=>b.Name=="navHome");
+            var current=FindControl<Button>(panel,b=>b.Name=="navMatch");
+            var replayTab=FindControl<Button>(panel,b=>b.Name=="navReplay");
+            Check(panel.BackColor==System.Drawing.Color.FromArgb(238,242,247) &&
+                board.BackColor==System.Drawing.Color.FromArgb(26,36,54) &&
+                ((OthelloPanel.UiButton)home).ButtonTone==OthelloPanel.Tone.Selected,
+                "menu, navigation and board use the slate theme");
+            replayTab.PerformClick();
+            var archivePage=FindControl<Control>(panel,c=>c.Name=="archivePage");
+            Check(archivePage.Visible && !board.Visible &&
+                FindControl<Label>(archivePage,l=>l.Text=="还没有已保存的棋局")!=null,
+                "the main menu opens the replay page even without an active session or records");
+            FindControl<Button>(archivePage,b=>b.Name=="archiveRanking").PerformClick();
+            Check(FindControl<Control>(archivePage,c=>c.Name=="archiveRankingPage").Visible && replayTab.Visible,
+                "ranking opens in the same view with global navigation available");
+            home.PerformClick();
+            FindControl<Button>(panel,b=>b.Name=="navSettings").PerformClick();
             Check(FindControl<Control>(panel,c=>c.Name=="settingsPage").Visible && !board.Visible,
                 "settings has its own page");
             FindControl<NumericUpDown>(panel,n=>n.Name=="preferredLevel").Value=14;
@@ -90,6 +108,9 @@ class BasicTests {
             Check(panel.ClientRectangle.Contains(panel.RectangleToClient(finish.Parent.RectangleToScreen(finish.Bounds))),
                 "exit remains fully visible at the minimum panel size");
             Check(board.Board.Cells == InitialBoard(), "panel renders the initial game state");
+            Check(board.ShowHints && BoardView.CountLegalMoves(board.Board)==4 &&
+                BoardView.CanPlace(board.Board.Cells,19,1) && !BoardView.CanPlace(board.Board.Cells,0,1),
+                "the restored board shows hints for the four legal opening moves");
             var keyDown=typeof(BoardView).GetMethod("OnKeyDown",System.Reflection.BindingFlags.Instance|
                 System.Reflection.BindingFlags.NonPublic);
             keyDown.Invoke(board,new object[]{new KeyEventArgs(Keys.Left)});
@@ -108,7 +129,11 @@ class BasicTests {
             resume.PerformClick();
             WaitForPanel(() => board.Board.Match.Phase == GamePhase.Running && move.Enabled,"embedded resume restores moves");
             uint lastRevision=board.Board.Revision;
-            var home=FindControl<Button>(panel,b=>b.Text=="主菜单");
+            replayTab.PerformClick();
+            Check(archivePage.Visible && !board.Visible && board.Board.Revision==lastRevision,
+                "the match opens the replay page without disconnecting or changing the live board");
+            current.PerformClick();
+            Check(board.Visible && board.Board.Revision==lastRevision,"returning from replay restores the live match view");
             var pageTitle=FindControl<Label>(panel,l=>l.Name=="pageTitle");
             home.PerformClick();
             FindControl<Button>(panel,b=>b.Name=="enterMode2").PerformClick();
@@ -119,7 +144,7 @@ class BasicTests {
             Check(pageTitle.Text=="AI 对弈" && FindControl<NumericUpDown>(panel,n=>n.Visible&&n.Maximum==60).Value==14,
                 "AI page shows the chosen engine level");
             home.PerformClick();
-            FindControl<Button>(panel,b=>b.Text=="返回当前棋局").PerformClick();
+            current.PerformClick();
             Check(pageTitle.Text=="普通对弈" && board.Board.Revision==lastRevision,"return to match restores the confirmed mode");
             var modes=FindControl<ComboBox>(panel, control=>control.Items.Contains("闯关"));
             var apply=FindControl<Button>(panel, button=>button.Text=="设定模式");
@@ -136,8 +161,87 @@ class BasicTests {
             keyDown.Invoke(board,new object[]{new KeyEventArgs(Keys.Control|Keys.Z)});
             WaitForPanel(()=>board.Board.Cells==InitialBoard() && board.Board.Turn==1 && !undo.Enabled,
                 "challenge undo restores the player turn and removes the computer reply");
+            FindControl<Button>(panel,b=>b.Text=="结束对局").PerformClick();
+            WaitForPanel(()=>board.Board.Status==1 && board.Board.Match.Result==GameResult.Exit,
+                "ending the match confirms the terminal board");
+            home.PerformClick();
+            replayTab.PerformClick();
+            var recordedGame=FindControl<ComboBox>(archivePage,c=>c.AccessibleName=="已保存棋局");
+            var timeline=FindControl<TrackBar>(archivePage,c=>true);
+            Check(recordedGame.Items.Count>0 && timeline.Maximum>0,
+                "re-entering the archive loads the newly saved game");
+            FindControl<Button>(archivePage,b=>b.Text=="下一步").PerformClick();
+            Check(timeline.Value==1,"the embedded playback button advances the selected game");
+            current.PerformClick();
             finish.PerformClick();
             Check(panel.Stopped && board.Board == null && !move.Enabled, "panel finish stops and clears the session");
+        }
+        if(Directory.Exists(folder)) Directory.Delete(folder,true);
+    }
+
+    [DllImport("user32.dll")]
+    static extern bool PostMessage(IntPtr hWnd,uint msg,IntPtr wParam,IntPtr lParam);
+    [DllImport("user32.dll")]
+    static extern bool GetKeyboardState(byte[] lpKeyState);
+    [DllImport("user32.dll")]
+    static extern bool SetKeyboardState(byte[] lpKeyState);
+
+    static void CheckKeyboardShortcuts() {
+        int hostStoleEnter=0,hostStoleCtrlZ=0;
+        using(var form=new Form { Width=1020,Height=700,ShowInTaskbar=false })
+        using(var panel=new OthelloPanel { Dock=DockStyle.Fill }) {
+            var hostEnter=new Button { TabStop=false,Left=-200,Top=-200 };
+            hostEnter.Click+=delegate { hostStoleEnter++; };
+            form.AcceptButton=hostEnter;
+            var hostUndo=new MenuItem("Undo",delegate { hostStoleCtrlZ++; },Shortcut.CtrlZ);
+            form.Menu=new MainMenu(new[]{ new MenuItem("Edit",new[]{ hostUndo }) });
+            form.Controls.Add(hostEnter);
+            form.Controls.Add(panel);
+            form.Show();
+            form.Activate();
+            Application.DoEvents();
+            panel.Start();
+            var connect=FindControl<Button>(panel,b=>b.Text=="连接");
+            var move=FindControl<Button>(panel,b=>b.Text=="确认落子");
+            var undo=FindControl<Button>(panel,b=>b.Text=="悔棋");
+            var board=FindControl<BoardView>(panel,c=>true);
+            var members=FindControl<TextBox>(panel,t=>t.Name=="projectMembers");
+            var rowBox=FindControl<NumericUpDown>(panel,n=>n.Maximum==8 && n.Value==3);
+            connect.PerformClick();
+            WaitForPanel(()=>board.Board!=null && move.Enabled,"hosted panel connects before keyboard hook test");
+
+            // Enter from a non-board focus target (coordinate box) confirms the selected move without host interception.
+            rowBox.Focus();
+            Application.DoEvents();
+            PostMessage(rowBox.Handle,0x0100,(IntPtr)0x0D,IntPtr.Zero);
+            WaitForPanel(()=>board.Board.Revision==2 && board.Board.Black==4 && board.Board.White==1,
+                "WH_GETMESSAGE routes Enter to confirm a move even when focus is on coordinate input");
+            Check(hostStoleEnter==0,"host AcceptButton does not steal Enter from the active Othello panel");
+
+            // Ctrl+Z through the real Win32 message queue triggers game undo instead of host menu Undo.
+            byte[] savedKeys=new byte[256],ctrlKeys=new byte[256];
+            GetKeyboardState(savedKeys);
+            Array.Copy(savedKeys,ctrlKeys,256);
+            ctrlKeys[0x11]=0x80; // VK_CONTROL
+            ctrlKeys[0xA2]=0x80; // VK_LCONTROL
+            try {
+                SetKeyboardState(ctrlKeys);
+                PostMessage(form.Handle,0x0100,(IntPtr)0x5A,IntPtr.Zero);
+                WaitForPanel(()=>board.Board.Cells==InitialBoard() && board.Board.Black==2 && !undo.Enabled,
+                    "WH_GETMESSAGE routes Ctrl+Z to undo before host accelerators can consume it");
+            } finally { SetKeyboardState(savedKeys); }
+            Check(hostStoleCtrlZ==0,"host Ctrl+Z accelerator does not steal undo from the active Othello panel");
+
+            // While editing projectMembers, Enter and Ctrl+Z do not trigger board actions.
+            members.Focus();
+            Application.DoEvents();
+            uint revBefore=board.Board.Revision;
+            PostMessage(members.Handle,0x0100,(IntPtr)0x0D,IntPtr.Zero);
+            for(int i=0;i<15;i++) { Application.DoEvents();Thread.Sleep(10); }
+            Check(board.Board.Revision==revBefore,"Enter inside the member text box does not submit a board move");
+
+            panel.Shutdown();
+            form.Close();
         }
     }
 
@@ -409,7 +513,7 @@ class BasicTests {
                     "terminal board has one new piece per confirmed move and stays locked");
                 string outcome=GameArchive.Outcome(board.Board.Black,board.Board.White,true);
                 Check(FindControl<Label>(panel,l=>l.Text==outcome)!=null,"live terminal panel displays the board outcome");
-                using(var history=new ArchiveWindow(archive)) {
+                using(var history=new ArchiveView(archive)) {
                     FindControl<ComboBox>(history,c=>c.Items.Contains("AI 对弈")&&c.DropDownStyle==ComboBoxStyle.DropDownList).SelectedItem="AI 对弈";
                     FindControl<ComboBox>(history,c=>c.Items.Contains("离线模拟")).SelectedItem="离线模拟";
                     Check(FindControl<Label>(history,l=>l.Text.StartsWith("历史胜率 · 1 局") && l.Text.Contains("100%"))!=null,
@@ -772,7 +876,7 @@ class BasicTests {
                 Check(host.State.Cells==InitialBoard() && host.State.Match.Action==BoardAction.Undo,"undo confirms the restored snapshot");
                 host.Control(GameControl.End);
             }
-            using(var replay=new ArchiveWindow(archive)) {
+            using(var replay=new ArchiveView(archive)) {
                 replay.CreateControl();
                 var step=FindControl<TrackBar>(replay,t=>true);
                 var board=FindControl<BoardView>(replay,b=>true);
@@ -855,7 +959,7 @@ class BasicTests {
             GameRecord exited=reopened.Find(record=>record.Result==GameResult.Exit);
             Check(exited!=null && exited.Complete && exited.Frames.Count==3 && exited.Frames[0].Cells==InitialBoard() &&
                 exited.Frames[1].ToBoard().White==1,"replay preserves opening, move and finish");
-            using(var replay=new ArchiveWindow(archive)) {
+            using(var replay=new ArchiveView(archive)) {
                 replay.CreateControl();
                 var board=FindControl<BoardView>(replay,b=>true);
                 var step=FindControl<TrackBar>(replay,t=>true);
@@ -973,6 +1077,7 @@ class BasicTests {
                 CheckEgaroucid(args[0]);
             }
             CheckPanel();
+            CheckKeyboardShortcuts();
             CheckSerialPanel();
             CheckStandbyPanel();
             CheckShadowCopy();
