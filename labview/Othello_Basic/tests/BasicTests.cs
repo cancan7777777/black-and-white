@@ -57,6 +57,117 @@ class BasicTests {
             Thread.Sleep(5);
         }
     }
+    sealed class AudioLease : IDisposable {
+        int disposed;
+        public bool IsDisposed { get { return Interlocked.CompareExchange(ref disposed,0,0)!=0; } }
+        public void Dispose() { Interlocked.Exchange(ref disposed,1); }
+    }
+
+    static void CheckMusic() {
+        string folder=Path.Combine(Path.GetTempPath(),"Othello-Music-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var outputs=new System.Collections.Concurrent.ConcurrentQueue<AudioLease>();
+        Func<short[],IDisposable> play=delegate(short[] samples) {
+            if(samples.Length==0) throw new Exception("Music backend received zero samples");
+            var output=new AudioLease();
+            outputs.Enqueue(output);
+            return output;
+        };
+        try {
+            Check(BackgroundMusic.TrackNames.Length>=3,"music settings offer at least three tracks");
+            var arrangements=new System.Collections.Generic.HashSet<string>();
+            using(var sha=System.Security.Cryptography.SHA256.Create()) {
+                for(int track=0;track<BackgroundMusic.TrackNames.Length;track++) {
+                    short[] samples=MusicScore.Render(track);
+                    byte[] bytes=new byte[samples.Length*2];
+                    Buffer.BlockCopy(samples,0,bytes,0,bytes.Length);
+                    string hash=Convert.ToBase64String(sha.ComputeHash(bytes));
+                    Check(samples.Length>80000 && Array.Exists(samples,s=>Math.Abs((int)s)>64) &&
+                        samples[0]==0 && samples[samples.Length-1]==0 && arrangements.Add(hash),
+                        "built-in track has a distinct audible arrangement and zero-valued loop seams "+track);
+                }
+            }
+            using(var music=new BackgroundMusic(folder,play))
+            using(var panel=new OthelloPanel(new GameArchive(Path.Combine(folder,"games")),null,music)) {
+                panel.CreateControl();
+                panel.Start();
+                FindControl<Button>(panel,b=>b.Name=="navSettings").PerformClick();
+                var toggle=FindControl<CheckBox>(panel,b=>b.Name=="musicToggle");
+                var tracks=FindControl<ComboBox>(panel,c=>c.Name=="musicTrack");
+                var next=FindControl<Button>(panel,b=>b.Name=="musicNext");
+                Check(toggle!=null && tracks!=null && next!=null && !toggle.Checked && outputs.IsEmpty &&
+                    tracks.Items.Count==BackgroundMusic.TrackNames.Length,
+                    "settings show the playlist and start silent on a fresh install");
+                toggle.Checked=true;
+                WaitForPanel(()=>outputs.Count==1 && music.Status.StartsWith("正在播放"),"enabling music starts playback",7000);
+                var first=outputs.ToArray()[0];
+                next.PerformClick();
+                WaitForPanel(()=>first.IsDisposed && outputs.Count==2 && tracks.SelectedIndex==1,
+                    "next releases the first track and plays the next selection",7000);
+                var second=outputs.ToArray()[1];
+                toggle.Checked=false;
+                WaitForPanel(()=>second.IsDisposed && !music.Enabled,"muting releases the active output");
+                tracks.SelectedIndex=tracks.Items.Count-1;
+                Check(music.TrackIndex==tracks.SelectedIndex && outputs.Count==2,
+                    "selecting a track while muted changes preference without opening output");
+                next.PerformClick();
+                Check(tracks.SelectedIndex==0 && !music.Enabled,"next wraps from the final track while muted");
+                tracks.SelectedIndex=1;
+                toggle.Checked=true;
+                WaitForPanel(()=>outputs.Count==3,"unmuting starts selected track",7000);
+                var third=outputs.ToArray()[2];
+                FindControl<Button>(panel,b=>b.Name=="navHome").PerformClick();
+                FindControl<Button>(panel,b=>b.Name=="enterMode0").PerformClick();
+                WaitForPanel(()=>FindControl<BoardView>(panel,b=>b.Visible && b.Board!=null)!=null,
+                    "game starts normally while background music is running");
+                Check(outputs.Count==3 && !third.IsDisposed,"navigation to a match keeps the current track playing");
+                panel.Shutdown();
+                WaitForPanel(()=>third.IsDisposed,"VI shutdown releases the player's output");
+                panel.Start();
+                WaitForPanel(()=>outputs.Count==4,"restarting the same VI resumes the selected soundtrack",7000);
+            }
+            WaitForPanel(()=>outputs.ToArray()[3].IsDisposed,"disposing a running panel releases playback");
+            using(var reopened=new BackgroundMusic(folder,play)) {
+                Check(reopened.Enabled && reopened.TrackIndex==1 && outputs.Count==4,
+                    "a new VI instance restores its preference before allocating audio");
+                reopened.Activate();
+                WaitForPanel(()=>outputs.Count==5,"previously enabled music resumes on activation",7000);
+                reopened.SetEnabled(false);
+            }
+            using(var unavailable=new BackgroundMusic(folder,delegate(short[] samples) {
+                throw new InvalidOperationException("test audio device unavailable");
+            })) {
+                Check(!unavailable.Enabled && unavailable.TrackIndex==1,"mute and track survive reopening settings");
+                unavailable.Activate();
+                unavailable.SetEnabled(true);
+                WaitForPanel(()=>!unavailable.Enabled && unavailable.Status.Contains("无法播放"),
+                    "an unavailable audio output is reported without terminating the game",7000);
+            }
+            using(var opening=new ManualResetEvent(false))
+            using(var release=new ManualResetEvent(false))
+            using(var completed=new ManualResetEvent(false)) {
+                var delayed=new AudioLease();
+                using(var cancelled=new BackgroundMusic(folder,delegate(short[] samples) {
+                    opening.Set();
+                    if(!release.WaitOne(7000)) throw new TimeoutException("Test audio output remained blocked");
+                    completed.Set();
+                    return delayed;
+                })) {
+                    cancelled.Activate();
+                    cancelled.SetEnabled(true);
+                    Check(opening.WaitOne(7000),"delayed audio output begins opening");
+                    cancelled.SetEnabled(false);
+                    release.Set();
+                    Check(completed.WaitOne(7000),"cancelled output finishes its delayed open");
+                    WaitForPanel(()=>delayed.IsDisposed && !cancelled.Enabled,
+                        "muting during a slow open disposes the late output and stays silent");
+                }
+            }
+        } finally {
+            Directory.Delete(folder,true);
+        }
+    }
+
     static void CheckPanel() {
         string folder=Path.Combine(Path.GetTempPath(),"Othello-Navigation-"+Guid.NewGuid().ToString("N"));
         using (var panel = new OthelloPanel(new GameArchive(folder))) {
@@ -1213,6 +1324,7 @@ class BasicTests {
                 CheckEngineInputEncodings(args[0]);
                 CheckEgaroucid(args[0]);
             }
+            CheckMusic();
             CheckPanel();
             CheckWhiteChallengePanel();
             CheckSerialPlayerSide();

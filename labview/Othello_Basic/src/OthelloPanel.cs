@@ -316,6 +316,7 @@ namespace Othello.Basic {
         [DllImport("user32.dll")]
         static extern short GetKeyState(int nVirtKey);
         internal enum Tone { Normal,Primary,Warm,WarmOutline,Danger,Selected }
+        internal enum NavigationIcon { None,Home,Board,Replay,Settings }
         sealed class ModeCard : Button {
             static readonly Lazy<Bitmap> Art=new Lazy<Bitmap>(delegate {
                 using(var stream=typeof(ModeCard).Assembly.GetManifestResourceStream("Othello.ModeIllustrations")) {
@@ -330,7 +331,7 @@ namespace Othello.Basic {
                 this.choice=choice;this.description=description;
                 Name="enterMode"+choice;Text=title;AccessibleDescription=description;
                 FlatStyle=FlatStyle.Flat;Cursor=Cursors.Hand;
-                Dock=DockStyle.Fill;Margin=new Padding(4,4,8,8);
+                Dock=DockStyle.Fill;Margin=choice==0?new Padding(0,0,9,0):new Padding(5,choice==1?0:8,0,0);
                 SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
                     ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
             }
@@ -338,43 +339,57 @@ namespace Othello.Basic {
             protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e);hovered=false;Invalidate(); }
             protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e);Invalidate(); }
             protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e);Invalidate(); }
+            void DrawArt(Graphics g,Rectangle target) {
+                var atlas=Art.Value;
+                if(atlas==null || target.Width<1 || target.Height<1) return;
+                int w=atlas.Width/2,h=atlas.Height/2;
+                float scale=Math.Max((float)target.Width/w,(float)target.Height/h);
+                int sourceWidth=Math.Min(w,(int)Math.Ceiling(target.Width/scale));
+                int sourceHeight=Math.Min(h,(int)Math.Ceiling(target.Height/scale));
+                var crop=new Rectangle(choice%2*w+(w-sourceWidth)/2,choice/2*h+(h-sourceHeight)/2,sourceWidth,sourceHeight);
+                g.DrawImage(atlas,target,crop,GraphicsUnit.Pixel);
+            }
             protected override void OnPaint(PaintEventArgs e) {
-                if(Width<30||Height<30) return;
+                if(Width<32 || Height<32) return;
                 var g=e.Graphics;
                 g.Clear(Canvas);
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-                bool highlight=Enabled&&(hovered||Focused);
-                var bounds=new RectangleF(1,1,Width-3,Height-3);
-                using(var outline=BoardView.Rounded(bounds,11))
-                using(var fill=new SolidBrush(highlight?Color.FromArgb(247,250,255):Color.White))
-                using(var border=new Pen(highlight?Accent:Edge,highlight?1.5f:1f)) {
+                bool featured=choice==0,highlight=Enabled&&(hovered||Focused);
+                var bounds=new Rectangle(1,1,Width-3,Height-3);
+                using(var outline=BoardView.Rounded(bounds,12))
+                using(var fill=new SolidBrush(highlight?Color.FromArgb(246,249,255):Color.White))
+                using(var border=new Pen(highlight?Accent:CardEdge,highlight?2f:1f)) {
                     g.FillPath(fill,outline);
-                    var atlas=Art.Value;
-                    int artSize=Math.Min(Height-14,(int)(Width*.43));
-                    if(atlas!=null && artSize>0) {
-                        int cell=atlas.Width/2;
-                        var crop=new Rectangle(choice%2*cell,choice/2*cell,cell,cell);
-                        var image=new Rectangle(Width-artSize-10,(Height-artSize)/2,artSize,artSize);
-                        var saved=g.Save();
-                        using(var mask=BoardView.Rounded(image,8)) {
-                            g.SetClip(mask);
-                            g.DrawImage(atlas,image,crop,GraphicsUnit.Pixel);
-                        }
-                        g.Restore(saved);
+                    var state=g.Save();
+                    g.SetClip(outline);
+                    int band=featured?Math.Max(84,Math.Min(132,Height/3)):Height;
+                    int imageWidth=Math.Min(bounds.Width/3,Math.Max(80,Math.Min(174,Height+8)));
+                    var image=featured?new Rectangle(1,1,bounds.Width,Math.Max(1,bounds.Height-band)):
+                        new Rectangle(1,1,imageWidth,bounds.Height);
+                    DrawArt(g,image);
+                    int textLeft=featured?22:image.Right+15;
+                    int middle=featured?image.Bottom+band/2:Height/2;
+                    int arrowSize=featured?42:32;
+                    int arrowLeft=bounds.Right-arrowSize-(featured?19:14);
+                    int textWidth=Math.Max(1,arrowLeft-textLeft-6);
+                    var ink=Enabled?Color.Black:DisabledInk;
+                    const TextFormatFlags flags=TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|
+                        TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis;
+                    using(var title=new Font("STZhongsong",featured?25:18,FontStyle.Bold)) {
+                        TextRenderer.DrawText(g,Text,title,new Rectangle(textLeft,middle-(featured?36:31),textWidth,featured?46:37),ink,flags);
+                        TextRenderer.DrawText(g,description,Font,new Rectangle(textLeft,middle+8,textWidth,26),ink,flags);
                     }
+                    var arrow=new Rectangle(arrowLeft,middle-arrowSize/2,arrowSize,arrowSize);
+                    using(var button=new SolidBrush(featured||highlight?Ink:Tint))
+                    using(var stroke=new Pen(featured||highlight?Color.White:Ink,1.8f)) {
+                        g.FillEllipse(button,arrow);
+                        float x=arrow.Left+arrow.Width/2f,y=arrow.Top+arrow.Height/2f;
+                        g.DrawLine(stroke,x-6,y,x+5,y);
+                        g.DrawLines(stroke,new[]{new PointF(x,y-5),new PointF(x+5,y),new PointF(x,y+5)});
+                    }
+                    g.Restore(state);
                     g.DrawPath(border,outline);
-                    int textWidth=Math.Max(1,Width-artSize-35);
-                    int top=Math.Max(12,(Height-90)/2);
-                    using(var title=new Font("STZhongsong",20,FontStyle.Bold))
-                    using(var action=new Font(Font.FontFamily,9.5f,FontStyle.Bold)) {
-                        TextRenderer.DrawText(g,Text,title,new Rectangle(18,top,textWidth,33),
-                            Enabled?Color.Black:DisabledInk,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
-                        TextRenderer.DrawText(g,description,Font,new Rectangle(19,top+34,textWidth,25),
-                            Enabled?Color.Black:DisabledInk,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
-                        TextRenderer.DrawText(g,"进入对弈  →",action,new Rectangle(19,top+62,textWidth,21),
-                            Enabled?Color.Black:DisabledInk,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
-                    }
                 }
             }
         }
@@ -383,6 +398,7 @@ namespace Othello.Basic {
             Tone tone;
             Color textColor;
             bool hovered,pressed;
+            internal NavigationIcon Navigation { get; set; }
             public UiButton() {
                 SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
                     ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
@@ -412,6 +428,7 @@ namespace Othello.Basic {
                 var g=e.Graphics;
                 g.Clear(Parent!=null?Parent.BackColor:Color.White);
                 g.SmoothingMode=SmoothingMode.AntiAlias;
+                if(Navigation!=NavigationIcon.None) { PaintTab(g);return; }
                 Color fill,border,ink;
                 bool bold=false;
                 if(!Enabled) {
@@ -457,6 +474,51 @@ namespace Othello.Basic {
                     TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis;
                 if(bold) using(var boldFont=new Font(Font,FontStyle.Bold)) TextRenderer.DrawText(g,Text,boldFont,textRect,ink,flags);
                 else TextRenderer.DrawText(g,Text,Font,textRect,ink,flags);
+            }
+            void PaintTab(Graphics g) {
+                bool selected=tone==Tone.Selected;
+                var ink=!Enabled?DisabledInk:!textColor.IsEmpty?textColor:selected?Ink:Muted;
+                if(Enabled&&(selected||hovered)) {
+                    using(var back=new SolidBrush(selected?Color.White:Tint))
+                    using(var shape=BoardView.Rounded(new RectangleF(1,1,Width-2,Height-2),7)) g.FillPath(back,shape);
+                }
+                const TextFormatFlags flags=TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter;
+                using(var tabFont=new Font(Font,selected?FontStyle.Bold:FontStyle.Regular))
+                using(var pen=new Pen(ink,1.5f)) {
+                    int textWidth=TextRenderer.MeasureText(g,Text,tabFont,Size.Empty,flags).Width;
+                    int left=Math.Max(4,(Width-textWidth-25)/2),top=(Height-17)/2;
+                    var state=g.Save();
+                    g.TranslateTransform(left,top);
+                    pen.LineJoin=LineJoin.Round;pen.StartCap=pen.EndCap=LineCap.Round;
+                    switch(Navigation) {
+                        case NavigationIcon.Home:
+                            g.DrawLines(pen,new[]{new Point(1,8),new Point(8,2),new Point(15,8)});
+                            g.DrawLines(pen,new[]{new Point(3,8),new Point(3,15),new Point(13,15),new Point(13,8)});
+                            break;
+                        case NavigationIcon.Board:
+                            g.DrawRectangle(pen,1,2,14,13);
+                            g.DrawLine(pen,8,2,8,15);g.DrawLine(pen,1,8.5f,15,8.5f);
+                            break;
+                        case NavigationIcon.Replay:
+                            g.DrawArc(pen,2,2,13,13,202,300);
+                            g.DrawLines(pen,new[]{new Point(1,2),new Point(1,6),new Point(5,6)});
+                            g.DrawLines(pen,new[]{new Point(8,5),new Point(8,9),new Point(11,10)});
+                            break;
+                        case NavigationIcon.Settings:
+                            g.DrawLine(pen,1,5,15,5);g.DrawLine(pen,1,12,15,12);
+                            using(var fill=new SolidBrush(selected?Color.White:Canvas)) {
+                                g.FillEllipse(fill,3,3,4,4);g.DrawEllipse(pen,3,3,4,4);
+                                g.FillEllipse(fill,10,10,4,4);g.DrawEllipse(pen,10,10,4,4);
+                            }
+                            break;
+                    }
+                    g.Restore(state);
+                    TextRenderer.DrawText(g,Text,tabFont,new Rectangle(left+25,0,textWidth+2,Height),ink,flags);
+                    if(selected) using(var line=new SolidBrush(Color.FromArgb(179,122,55)))
+                        g.FillRectangle(line,left,Height-3,textWidth+25,2);
+                }
+                if(Focused&&ShowFocusCues)
+                    ControlPaint.DrawFocusRectangle(g,new Rectangle(2,2,Width-4,Height-5));
             }
         }
         /// <summary>Rounded toggle button with an indicator dot that turns fully muted when disabled.</summary>
@@ -670,6 +732,11 @@ namespace Othello.Basic {
         readonly NumericUpDown preferredLevel=new NumericUpDown { Name="preferredLevel",Minimum=0,Maximum=60,Value=5 };
         readonly NumericUpDown preferredSeconds=new NumericUpDown { Name="preferredSeconds",Minimum=1,Maximum=3600,Value=180 };
         readonly CheckBox preferredOdds=new CheckBox { Text="在 AI 对弈中显示实时胜率",Dock=DockStyle.Fill };
+        readonly BackgroundMusic music;
+        readonly ToggleButton musicToggle=new ToggleButton { Name="musicToggle",AccessibleName="背景音乐开关",Dock=DockStyle.Fill };
+        readonly ComboBox musicTrack=new ComboBox { Name="musicTrack",AccessibleName="背景音乐曲目",Dock=DockStyle.Fill };
+        readonly Label musicStatus=Label("");
+        bool updatingMusicControls;
         Control menuPage,matchPage,settingsPage,settingsReturn,currentPage;
         readonly Panel archivePage=new Panel { Name="archivePage",Dock=DockStyle.Fill,Margin=Padding.Empty };
         readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
@@ -692,8 +759,12 @@ namespace Othello.Basic {
         public bool Stopped { get { return stopped; } }
         public OthelloPanel() : this(new GameArchive(Path.Combine(Environment.GetFolderPath(
             Environment.SpecialFolder.LocalApplicationData),"Othello.Basic","Games"))) { }
-        internal OthelloPanel(GameArchive archive,Func<SerialSettings,ITransport> serialFactory=null) {
+        internal OthelloPanel(GameArchive archive,Func<SerialSettings,ITransport> serialFactory=null) :
+            this(archive,serialFactory,new BackgroundMusic(Path.Combine(Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData),"Othello.Basic"))) { }
+        internal OthelloPanel(GameArchive archive,Func<SerialSettings,ITransport> serialFactory,BackgroundMusic music) {
             this.archive=archive;
+            this.music=music;
             session=serialSession;
             recorder=archive;
             this.serialFactory=serialFactory??(settings=>new SerialTransport(settings));
@@ -701,6 +772,7 @@ namespace Othello.Basic {
             Size=new Size(1060,720);MinimumSize=new Size(1000,660);
             BackColor=Canvas;ForeColor=Ink;Font=new Font("Microsoft YaHei UI",10);
             Build();
+            music.StateChanged+=MusicStateChanged;
             serialSession.Dispatch=delegate(Action action) { if(!IsDisposed && IsHandleCreated) BeginInvoke(action); };
             serialSession.Changed+=RenderSerial;
             timer.Interval=100;timer.Tick+=delegate { session.Tick(); StartQueuedSerialMode(); TickEgaroucid(); TickLiveOdds(); };
@@ -791,7 +863,7 @@ namespace Othello.Basic {
             grid.Controls.Add(input,column,1);
         }
         void Build() {
-            var layout=Grid(1,68,76,45,0);
+            var layout=Grid(1,66,60,44,0);
             layout.Padding=new Padding(12);
             Controls.Add(layout);
 
@@ -853,7 +925,7 @@ namespace Othello.Basic {
             title.Controls.Add(headerDetails,1,0);
             layout.Controls.Add(title,0,0);
 
-            layout.Controls.Add(BuildConnectionControls(),0,1);
+            layout.Controls.Add(BuildConnectionControls(layout.RowStyles[1]),0,1);
             layout.Controls.Add(BuildNavigation(),0,2);
             var workspace=new Panel { Dock=DockStyle.Fill,Margin=Padding.Empty };
             layout.Controls.Add(workspace,0,3);
@@ -869,6 +941,8 @@ namespace Othello.Basic {
         Control BuildNavigation() {
             var navigation=Grid(4,0);
             navigation.Margin=new Padding(0,0,0,6);
+            navHome.Navigation=NavigationIcon.Home;navMatch.Navigation=NavigationIcon.Board;
+            navReplay.Navigation=NavigationIcon.Replay;navSettings.Navigation=NavigationIcon.Settings;
             Button(navHome,"主菜单",delegate { ShowPage(menuPage); });
             Button(navMatch,"当前对局",delegate {
                 if(currentPage==matchPage) return;
@@ -882,20 +956,20 @@ namespace Othello.Basic {
             return navigation;
         }
         Control BuildMatchPage() {
-            var page=Grid(1,48,0);
+            var page=Grid(3,0);
             page.Name="matchPage";
+            page.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,128);
+            page.ColumnStyles[2]=new ColumnStyle(SizeType.Absolute,338);
             page.Controls.Add(BuildGameControls(),0,0);
-            var body=Grid(2,0);
-            body.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,338);
-            var boardArea=Grid(1,37,0,24);
-            boardArea.Margin=new Padding(0,0,10,0);
+            var boardArea=Grid(1,38,0,30);
+            boardArea.Margin=new Padding(0,0,8,0);
             boardArea.BackColor=board.BackColor;
             board.Dock=DockStyle.Fill;board.Margin=Padding.Empty;
             var caption=Grid(2,0);
             caption.Padding=new Padding(13,3,13,0);
             caption.ColumnStyles[0].Width=40;caption.ColumnStyles[1].Width=60;
             pageTitle.Name="pageTitle";
-            pageTitle.Font=new Font(Font.FontFamily,14,FontStyle.Bold);
+            pageTitle.Font=new Font("STZhongsong",16,FontStyle.Bold);
             pageTitle.ForeColor=Color.White;
             pageDetail.ForeColor=Color.FromArgb(203,213,225);
             pageDetail.AutoEllipsis=true;
@@ -907,15 +981,15 @@ namespace Othello.Basic {
             boardHint.BackColor=Color.FromArgb(20,28,44);
             boardHint.ForeColor=Color.FromArgb(203,213,225);
             boardArea.Controls.Add(boardHint,0,2);
-            body.Controls.Add(boardArea,0,0);
-            body.Controls.Add(BuildSidebar(),1,0);
-            page.Controls.Add(body,0,1);
+            tips.SetToolTip(boardHint,"单击选格，双击或 Enter 落子，方向键移动，Ctrl+Z 悔棋");
+            page.Controls.Add(boardArea,1,0);
+            page.Controls.Add(BuildSidebar(),2,0);
             return page;
         }
         Control BuildMenu() {
-            var page=Grid(1,54,0);
+            var page=Grid(1,61,0);
             page.Name="menuPage";
-            page.Padding=new Padding(8,0,4,4);
+            page.Padding=new Padding(4,0,4,3);
             var menuHeader=Grid(2,0);
             menuHeader.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,224);
             var heading=Label("选择对弈模式");
@@ -924,17 +998,20 @@ namespace Othello.Basic {
             heading.Padding=new Padding(4,0,0,0);
             var records=new UiButton { Name="openReplay",TextColor=Color.Black };
             Button(records,"棋谱回放与 AI 分析",delegate { Safe(OpenArchive); });
-            records.Margin=new Padding(4,7,8,7);
+            records.Margin=new Padding(4,9,0,9);
             menuHeader.Controls.Add(heading,0,0);
             menuHeader.Controls.Add(records,1,0);
             page.Controls.Add(menuHeader,0,0);
-            var modes=Grid(2,0,0);
+            var modes=Grid(2,0,0,0);
+            modes.ColumnStyles[0].Width=44;
+            modes.ColumnStyles[1].Width=56;
             for(int i=0;i<modeEntries.Length;i++) {
                 int choice=i;
                 var entry=new ModeCard(i,ModeTitles[i],ModeDetails[i]);
                 modeEntries[i]=entry;
                 entry.Click+=delegate { EnterMode(choice); };
-                modes.Controls.Add(entry,i%2,i/2);
+                modes.Controls.Add(entry,i==0?0:1,i==0?0:i-1);
+                if(i==0) modes.SetRowSpan(entry,3);
             }
             page.Controls.Add(modes,0,1);
             return page;
@@ -948,7 +1025,7 @@ namespace Othello.Basic {
             heading.ForeColor=Ink;
             page.Controls.Add(heading,0,0);
             var settings=Grid(2,0);
-            settings.ColumnStyles[0].Width=60;settings.ColumnStyles[1].Width=40;
+            settings.ColumnStyles[0].Width=51;settings.ColumnStyles[1].Width=49;
             var ai=Card(Grid(1,42,30,34,46,34,30,44,0));
             ai.Margin=new Padding(0,0,10,8);
             ai.Padding=new Padding(15,8,15,8);
@@ -966,16 +1043,21 @@ namespace Othello.Basic {
             ai.Controls.Add(preferredLevel,0,5);
             ai.Controls.Add(preferredOdds,0,6);
             settings.Controls.Add(ai,0,0);
-            var clocks=Card(Grid(1,42,36,32,0));
-            clocks.Margin=new Padding(0,0,0,8);
-            clocks.Padding=new Padding(15,8,15,8);
+            var right=Grid(1,0,96);
+            right.Margin=new Padding(0,0,0,8);
+            right.Controls.Add(BuildMusicSettings(),0,0);
+            var clocks=Card(Grid(2,34,0));
+            clocks.Padding=new Padding(15,4,15,4);
+            clocks.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,88);
             var timeHeading=Label("双钟计时");
             timeHeading.Font=new Font(Font.FontFamily,14,FontStyle.Bold);
             clocks.Controls.Add(timeHeading,0,0);
+            clocks.SetColumnSpan(timeHeading,2);
             clocks.Controls.Add(Label("新局每方默认时长（秒）"),0,1);
-            preferredSeconds.Dock=DockStyle.Fill;
-            clocks.Controls.Add(preferredSeconds,0,2);
-            settings.Controls.Add(clocks,1,0);
+            preferredSeconds.Anchor=AnchorStyles.Left|AnchorStyles.Right;
+            clocks.Controls.Add(preferredSeconds,1,1);
+            right.Controls.Add(clocks,0,1);
+            settings.Controls.Add(right,1,0);
             page.Controls.Add(settings,0,1);
             var actions=Grid(4,0);
             var apply=new UiButton();
@@ -983,6 +1065,85 @@ namespace Othello.Basic {
             actions.Controls.Add(apply,3,0);
             page.Controls.Add(actions,0,2);
             return page;
+        }
+        Control BuildMusicSettings() {
+            var card=Card(Grid(1,52,36,49,0));
+            card.Padding=new Padding(16,6,16,6);
+            card.Margin=new Padding(0,0,0,8);
+            var header=Grid(2,0);
+            header.BackColor=Color.FromArgb(29,43,65);
+            header.Padding=new Padding(58,0,9,0);
+            header.Paint+=delegate(object sender,PaintEventArgs e) {
+                var graphics=e.Graphics;
+                graphics.SmoothingMode=SmoothingMode.AntiAlias;
+                int y=(header.ClientSize.Height-36)/2;
+                using(var disc=new SolidBrush(Color.FromArgb(12,21,36)))
+                using(var groove=new Pen(Color.FromArgb(86,104,126)))
+                using(var center=new SolidBrush(Color.FromArgb(231,182,117))) {
+                    graphics.FillEllipse(disc,12,y,36,36);
+                    for(int inset=0;inset<=8;inset+=4)
+                        graphics.DrawEllipse(groove,12+inset,y+inset,36-2*inset,36-2*inset);
+                    graphics.FillEllipse(center,25,y+13,10,10);
+                    graphics.FillEllipse(disc,29,y+17,2,2);
+                }
+            };
+            header.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,116);
+            var title=Label("背景音乐");
+            title.ForeColor=Color.White;
+            title.Font=new Font(Font.FontFamily,15,FontStyle.Bold);
+            header.Controls.Add(title,0,0);
+            musicToggle.Margin=new Padding(4,8,0,8);
+            header.Controls.Add(musicToggle,1,0);
+            card.Controls.Add(header,0,0);
+            musicStatus.Name="musicStatus";
+            musicStatus.AutoEllipsis=true;
+            musicStatus.BackColor=Tint;
+            musicStatus.Padding=new Padding(9,0,6,0);
+            musicStatus.Margin=new Padding(0,1,0,2);
+            card.Controls.Add(musicStatus,0,1);
+            var picker=Grid(3,0);
+            picker.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,46);
+            picker.ColumnStyles[2]=new ColumnStyle(SizeType.Absolute,88);
+            picker.Controls.Add(Label("曲目"),0,0);
+            Combo(musicTrack,BackgroundMusic.TrackNames,music.TrackIndex);
+            musicTrack.Dock=DockStyle.None;
+            musicTrack.Anchor=AnchorStyles.Left|AnchorStyles.Right;
+            picker.Controls.Add(musicTrack,1,0);
+            var next=new UiButton { Name="musicNext",AccessibleName="下一首背景音乐" };
+            Button(next,"下一首",delegate { music.SelectTrack((music.TrackIndex+1)%musicTrack.Items.Count); RefreshMusicControls(); });
+            next.Margin=new Padding(6,7,0,6);
+            picker.Controls.Add(next,2,0);
+            card.Controls.Add(picker,0,2);
+            RefreshMusicControls();
+            musicToggle.CheckedChanged+=delegate {
+                if(updatingMusicControls) return;
+                music.SetEnabled(musicToggle.Checked);
+                RefreshMusicControls();
+            };
+            musicTrack.SelectedIndexChanged+=delegate {
+                if(updatingMusicControls || musicTrack.SelectedIndex<0) return;
+                music.SelectTrack(musicTrack.SelectedIndex);
+                RefreshMusicControls();
+            };
+            return card;
+        }
+        void RefreshMusicControls() {
+            updatingMusicControls=true;
+            try {
+                musicToggle.Checked=music.Enabled;
+                musicToggle.Text=music.Enabled?"关闭音乐":"开启音乐";
+                musicTrack.SelectedIndex=music.TrackIndex;
+                musicStatus.Text=music.Status;
+            } finally { updatingMusicControls=false; }
+        }
+        void MusicStateChanged(object sender,EventArgs e) {
+            if(!IsHandleCreated || Disposing || IsDisposed) return;
+            if(InvokeRequired) {
+                try { BeginInvoke(new MethodInvoker(RefreshMusicControls)); }
+                catch(InvalidOperationException) { /* The LabVIEW host released the front panel. */ }
+                return;
+            }
+            RefreshMusicControls();
         }
         void ShowPage(Control page) {
             currentPage=page;
@@ -1097,6 +1258,7 @@ namespace Othello.Basic {
         }
         void OpenSettings() {
             if(currentPage==settingsPage) return;
+            RefreshMusicControls();
             preferredLevel.Value=selectingAiLevel?limit.Value:savedLevel;
             preferredSeconds.Value=selectingAiLevel?savedSeconds:limit.Value;
             preferredOdds.Checked=liveOdds.Checked;
@@ -1119,25 +1281,44 @@ namespace Othello.Basic {
             ShowPage(settingsReturn);
             Render();
         }
-        Control BuildConnectionControls() {
-            var serial=Card(Grid(2,0));
-            serial.Padding=new Padding(9,9,9,8);
-            serial.Margin=new Padding(0,0,0,8);
-            serial.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,306);
-            var fields=Grid(6,20,0);
-            fields.ColumnStyles[0].Width=22;fields.ColumnStyles[1].Width=18;fields.ColumnStyles[2].Width=21;
-            fields.ColumnStyles[3].Width=12;fields.ColumnStyles[4].Width=15;fields.ColumnStyles[5].Width=12;
+        Control BuildConnectionControls(RowStyle connectionRow) {
+            var serial=Card(Grid(1,0,1));
+            serial.Padding=new Padding(9,4,9,4);
+            serial.Margin=new Padding(0,0,0,6);
+            var bar=Grid(2,0);
+            bar.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,382);
+            var fields=Grid(4,0);
+            fields.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,74);
+            fields.ColumnStyles[2]=new ColumnStyle(SizeType.Absolute,83);
+            var parameters=Grid(8,0);
+            var showParameters=new UiButton { Name="serialParameters" };
+            bool expanded=false;
+            Action<bool> expand=delegate(bool show) {
+                expanded=show;
+                parameters.Visible=show;
+                serial.RowStyles[1].Height=show?36:0;
+                connectionRow.Height=show?96:60;
+                showParameters.Text=show?"收起参数":"串口参数";
+                showParameters.ButtonTone=show?Tone.Selected:Tone.Normal;
+            };
             Combo(mode,new[]{"离线模拟","真实串口"},0);
-            mode.SelectedIndexChanged+=delegate { if(mode.SelectedIndex==1) Safe(RefreshPorts); else Render(); };
+            mode.SelectedIndexChanged+=delegate {
+                if(mode.SelectedIndex==1) Safe(RefreshPorts);
+                else { expand(false);Render(); }
+            };
             Combo(baud,new[]{"9600","19200","38400","57600","115200","230400"},4);
             Combo(bits,new[]{"5","6","7","8"},3);Combo(parity,new[]{"None","Odd","Even","Mark","Space"},0);
             Combo(stops,new[]{"1","1.5","2"},0);
             ports.DropDownStyle=ComboBoxStyle.DropDown;ports.DropDown+=delegate { Safe(RefreshPorts); };
-            AddField(fields,0,"连接方式",mode);
-            AddField(fields,1,serialLabels[0],ports);AddField(fields,2,serialLabels[1],baud);
-            AddField(fields,3,serialLabels[2],bits);AddField(fields,4,serialLabels[3],parity);AddField(fields,5,serialLabels[4],stops);
-            serial.Controls.Add(fields,0,0);
-            var actions=Grid(3,0);
+            SourceField(fields,0,Label("连接方式"),mode);
+            SourceField(fields,2,serialLabels[0],ports);
+            var inputs=new[]{baud,bits,parity,stops};
+            for(int i=0;i<inputs.Length;i++) {
+                parameters.ColumnStyles[i*2]=new ColumnStyle(SizeType.Absolute,i==0?92:68);
+                SourceField(parameters,i*2,serialLabels[i+1],inputs[i]);
+            }
+            var actions=Grid(4,0);
+            Button(showParameters,"串口参数",delegate { expand(!expanded); },"查看或收起波特率、数据位、校验和停止位");
             Button(connect,"连接",OnConnect,"按所选连接方式建立会话（离线模拟或真实串口）",Tone.Primary);
             Button(disconnect,"断开",delegate { Disconnect(); },"断开当前会话，棋盘随之清空",Tone.Danger);
             Button(refresh,"刷新棋盘",delegate { Safe(delegate {
@@ -1145,9 +1326,18 @@ namespace Othello.Basic {
                 analyzedPosition=null;
                 session.Refresh();
             }); },"重新读取下位机棋盘；棋盘待同步或板卡重启后使用");
-            actions.Controls.Add(connect,0,0);actions.Controls.Add(disconnect,1,0);actions.Controls.Add(refresh,2,0);
-            serial.Controls.Add(actions,1,0);
+            actions.Controls.AddRange(new Control[]{showParameters,connect,disconnect,refresh});
+            bar.Controls.Add(fields,0,0);bar.Controls.Add(actions,1,0);
+            serial.Controls.Add(bar,0,0);serial.Controls.Add(parameters,0,1);
+            expand(false);
             return serial;
+        }
+        static void SourceField(TableLayoutPanel grid,int column,Label caption,Control input) {
+            caption.Margin=new Padding(5,0,2,0);
+            grid.Controls.Add(caption,column,0);
+            input.Anchor=AnchorStyles.Left|AnchorStyles.Right;
+            input.Margin=new Padding(3,0,8,0);
+            grid.Controls.Add(input,column+1,0);
         }
         Control BuildSidebar() {
             var sidebar=Card(Grid(1,26,32,49,46,31,49,39,19,0,44));
@@ -1155,7 +1345,7 @@ namespace Othello.Basic {
             sidebar.Padding=new Padding(12,5,12,4);
             turn.Dock=DockStyle.Fill;
             turn.TextAlign=ContentAlignment.MiddleLeft;
-            turn.Font=new Font(Font.FontFamily,12,FontStyle.Bold);
+            turn.Font=new Font(Font.FontFamily,13,FontStyle.Bold);
             sidebar.Controls.Add(turn,0,0);
             var pieces=Grid(2,0);
             blackCount.BackColor=Warm;whiteCount.BackColor=Cool;
@@ -1260,19 +1450,19 @@ namespace Othello.Basic {
             colLabel.Text="列 ("+colChar+")";
             string square=colChar.ToString()+(int)row.Value;
             if(board.Board==null)
-                boardHint.Text="连接后即可落子   ·   单击选格   双击 / Enter 落子   方向键移动   Ctrl+Z 悔棋";
+                boardHint.Text="连接后即可落子   ·   双击棋格或按 Enter 确认";
             else if(editCell.Enabled)
-                boardHint.Text="编辑模式  ·  已选 "+square+"   ·   单击选格   双击 / Enter 写入所选棋子";
+                boardHint.Text="编辑 "+square+"   ·   双击或按 Enter 写入所选棋子";
             else if(move.Enabled) {
                 int legal=BoardView.CountLegalMoves(board.Board);
-                boardHint.Text="已选 "+square+"  ·  "+legal+" 个可落点  ·  双击 / Enter 落子  ·  方向键移动  ·  Ctrl+Z 悔棋";
+                boardHint.Text="已选 "+square+"   ·   "+legal+" 个可落点   ·   双击或按 Enter 落子";
             } else
                 boardHint.Text="已选 "+square+"   ·   方向键移动   Enter 确认   Ctrl+Z 悔棋";
         }
         Control BuildGameControls() {
-            var actions=Card(Grid(7,0));
-            actions.Margin=new Padding(0,0,0,6);
-            actions.Padding=new Padding(3,0,3,0);
+            var actions=Card(Grid(1,46,46,46,46,46,46,48,0));
+            actions.Margin=new Padding(0,0,7,0);
+            actions.Padding=new Padding(3,6,3,4);
             Button(startGame,"开始",delegate { Command(GameControl.Start);FocusBoard(); },"上一局结束后开始新一局",Tone.Primary);
             Button(pauseGame,"暂停",delegate { Command(GameControl.Pause); },"暂停对局并冻结计时");
             Button(resumeGame,"继续",delegate { Command(GameControl.Resume);FocusBoard(); },"从暂停处继续对局",Tone.Primary);
@@ -1583,12 +1773,12 @@ namespace Othello.Basic {
         public void Start() {
             stopped=false;
             if(InvokeRequired) { BeginInvoke(new Action(Start)); return; }
-            active=true;InstallKeyHook();timer.Start();Render();
+            active=true;InstallKeyHook();timer.Start();music.Activate();Render();
         }
         public void Shutdown() {
             stopped=true;
             if(InvokeRequired) { if(IsHandleCreated) BeginInvoke(new Action(Shutdown));return; }
-            active=false;RemoveKeyHook();timer.Stop();CloseConnections();ShowPage(menuPage);Render();
+            active=false;RemoveKeyHook();timer.Stop();music.Deactivate();CloseConnections();ShowPage(menuPage);Render();
         }
         void Disconnect() { Safe(CloseConnections); }
         void CloseConnections() {
@@ -1849,6 +2039,8 @@ namespace Othello.Basic {
         protected override void Dispose(bool disposing) {
             if(disposing && !IsDisposed) {
                 active=false;stopped=true;
+                music.StateChanged-=MusicStateChanged;
+                music.Dispose();
                 RemoveKeyHook();timer.Dispose();tips.Dispose();
                 serialSession.Changed-=RenderSerial;
                 CloseConnections();
