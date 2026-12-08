@@ -24,3 +24,7 @@
 ## 现场验收
 
 实体 STM32 的新版协议需烧录本轮 HEX 后联调。旧固件可由新版 LabVIEW 通过旧帧协议连接。
+
+## GitHub 留痕
+
+实现提交 `f7e7712` 已推送到 `task/12-usability-link`，[PR #53](https://github.com/cancan7777777/black-and-white/pull/53) 承接棋室界面和音乐分支。实体联调保留在对应任务中。
