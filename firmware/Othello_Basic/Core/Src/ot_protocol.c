@@ -4,6 +4,17 @@
 uint16_t ot_crc(const char *s,size_t n){uint16_t c=0xffff;size_t i;unsigned b;for(i=0;i<n;i++){c^=(uint16_t)((uint8_t)s[i]<<8);for(b=0;b<8;b++)c=(uint16_t)((c&0x8000)?((uint32_t)c<<1)^0x1021u:((uint32_t)c<<1));}return c;}
 static int finish(char *out,size_t cap,int n){int k;if(n<0||(size_t)n>=cap)return -1;k=snprintf(out+n,cap-(size_t)n,",%04X\n",(unsigned)ot_crc(out,(size_t)n));return k==6 && (size_t)n+6<cap ? n+k:-1;}
 
+/* Length counts the ASCII command and data, from the command through the byte before the CRC separator. */
+static int finish_envelope(char *out, size_t cap, int n)
+{
+    char header[6];
+    if (n < 2 || (size_t)n + 10u >= cap) return -1;
+    if (snprintf(header, sizeof(header), "!%03u:", (unsigned)(n - 1)) != 5) return -1;
+    memmove(out + 5, out + 1, (size_t)n - 1u);
+    memcpy(out, header, 5u);
+    return finish(out, cap, n + 4);
+}
+
 static int state_payload(const OtGame *g, const char *tag, uint32_t seq, char *out, size_t cap)
 {
     char board[65];
@@ -27,7 +38,7 @@ int ot_match_state(const OtMatch *m, OtStateFormat format, uint32_t seq, char *o
     uint32_t remaining = m->result == OT_RESULT_TIME ? 0u : m->remaining_ms[m->game.turn == OT_WHITE ? 1u : 0u];
     int base, n;
     if (format == OT_FORMAT_BASIC) return ot_state(&m->game, seq, out, cap);
-    base = state_payload(&m->game, tags[format], seq, out, cap);
+    base = state_payload(&m->game, tags[format == OT_FORMAT_ENVELOPE ? OT_FORMAT_PLAYER_SIDE : format], seq, out, cap);
     if (base < 0 || (size_t)base >= cap) return -1;
     n = snprintf(out + base, cap - (size_t)base, ",%u,%u,%lu,%lu,%u,%lu,%lu,%u,%u,%u",
                  (unsigned)wire_mode, (unsigned)m->phase, (unsigned long)m->round,
@@ -71,12 +82,12 @@ int ot_match_state(const OtMatch *m, OtStateFormat format, uint32_t seq, char *o
         if (n < 0 || (size_t)n >= cap - (size_t)base) return -1;
         base += n;
     }
-    return finish(out, cap, base);
+    return format == OT_FORMAT_ENVELOPE ? finish_envelope(out, cap, base) : finish(out, cap, base);
 }
 static int err(uint32_t seq,const char *why,char *out,size_t cap){return finish(out,cap,snprintf(out,cap,"@ERROR,%lu,%s",(unsigned long)seq,why));}
 static int number(const char *s,uint32_t *v){uint32_t n=0;unsigned d;if(!s||!*s)return 0;while(*s){if(*s<'0'||*s>'9')return 0;d=(unsigned)(*s++-'0');if(n>(UINT32_MAX-d)/10u)return 0;n=n*10u+d;}*v=n;return 1;}
 static int hex4(const char *s,uint16_t *v){unsigned i,d;uint16_t n=0;if(strlen(s)!=4)return 0;for(i=0;i<4;i++){char c=s[i];if(c>='0'&&c<='9')d=c-'0';else if(c>='A'&&c<='F')d=c-'A'+10;else if(c>='a'&&c<='f')d=c-'a'+10;else return 0;n=(uint16_t)((n<<4)|d);}*v=n;return 1;}
-int ot_match_command(OtMatch *m, OtStateFormat *format, const char *line, char *out, size_t cap)
+static int match_command(OtMatch *m, OtStateFormat *format, const char *line, char *out, size_t cap)
 {
     static const char *const names[] = { "START", "PAUSE", "RESUME", "END", "RESTART", "MODE", "EDIT", "UNDO", "SIDE" };
     char buf[OT_LINE_MAX], *last, *fields[6], *p;
@@ -111,6 +122,7 @@ int ot_match_command(OtMatch *m, OtStateFormat *format, const char *line, char *
         else if (!strcmp(buf, "@SYNC7")) reply = OT_FORMAT_STANDBY;
         else if (!strcmp(buf, "@SYNC8")) reply = OT_FORMAT_ACTIONS;
         else if (!strcmp(buf, "@SYNC9")) reply = OT_FORMAT_PLAYER_SIDE;
+        else if (!strcmp(buf, "@SYNC10")) reply = OT_FORMAT_ENVELOPE;
         else return err(seq, "COMMAND", out, cap);
         *format = reply == OT_FORMAT_COMPUTER ? OT_FORMAT_ADVANCED : reply;
         return ot_match_state(m, reply, seq, out, cap);
@@ -151,4 +163,45 @@ int ot_match_command(OtMatch *m, OtStateFormat *format, const char *line, char *
     if (legacy) *format = OT_FORMAT_BASIC;
     else if (*format < OT_FORMAT_STAGES) *format = OT_FORMAT_ADVANCED;
     return ot_match_state(m, *format, seq, out, cap);
+}
+
+static int envelope_reply(char *out, size_t cap, int length)
+{
+    return length > 6 && out[0] == '@' ? finish_envelope(out, cap, length - 6) : length;
+}
+
+int ot_match_command(OtMatch *m, OtStateFormat *format, const char *line, char *out, size_t cap)
+{
+    char legacy[OT_LINE_MAX];
+    const char *last;
+    size_t n, declared, i;
+    uint16_t crc;
+    int length;
+    if (line[0] != '!') return match_command(m, format, line, out, cap);
+    n = strlen(line);
+    if (n >= sizeof(legacy)) return envelope_reply(out, cap, err(0, "LENGTH", out, cap));
+    while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) --n;
+    if (n < 12u || line[4] != ':') return envelope_reply(out, cap, err(0, "LENGTH", out, cap));
+    declared = 0u;
+    for (i = 1u; i < 4u; ++i) {
+        if (line[i] < '0' || line[i] > '9') return envelope_reply(out, cap, err(0, "LENGTH", out, cap));
+        declared = declared * 10u + (size_t)(line[i] - '0');
+    }
+    last = line + n - 5u;
+    if (declared != n - 10u || *last != ',')
+        return envelope_reply(out, cap, err(0, "LENGTH", out, cap));
+    memcpy(legacy, last + 1, 4u);
+    legacy[4] = 0;
+    if (!hex4(legacy, &crc) || ot_crc(line, n - 5u) != crc)
+        return envelope_reply(out, cap, err(0, "CRC", out, cap));
+    for (i = 5u; i < n - 5u; ++i) {
+        const unsigned char c = (unsigned char)line[i];
+        if (c < 32u || c > 126u || c == '@' || c == '!')
+            return envelope_reply(out, cap, err(0, "FORMAT", out, cap));
+    }
+    legacy[0] = '@';
+    memcpy(legacy + 1, line + 5, declared);
+    length = finish(legacy, sizeof(legacy), (int)declared + 1);
+    if (length < 0) return envelope_reply(out, cap, err(0, "LENGTH", out, cap));
+    return envelope_reply(out, cap, match_command(m, format, legacy, out, cap));
 }

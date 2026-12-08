@@ -109,8 +109,17 @@ uint8_t AppPlatform_ReadFrame(char *out, size_t capacity)
     while (budget-- && rx_tail != rx_head) {
         byte = rx_bytes[rx_tail];
         rx_tail = (uint16_t)((rx_tail + 1u) % RX_SIZE);
+        if (byte == '@' || byte == '!') {
+            drop_line = 0u;
+            line_length = 0u;
+        }
         if (drop_line) {
             if (byte == '\n') { drop_line = 0u; line_length = 0u; }
+            continue;
+        }
+        if ((byte < 32u && byte != '\n' && byte != '\r') || byte > 126u) {
+            line_length = 0u;
+            drop_line = 1u;
             continue;
         }
         if (line_length + 1u >= sizeof(line)) {

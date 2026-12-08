@@ -75,6 +75,10 @@ namespace Othello.Basic {
         public static string Frame(string payload) {
             return payload+","+Crc(payload).ToString("X4",CultureInfo.InvariantCulture)+"\n";
         }
+        internal static string Envelope(string payload) {
+            string data=payload.Substring(1);
+            return Frame("!"+data.Length.ToString("D3",CultureInfo.InvariantCulture)+":"+data);
+        }
         public static string[] Fields(string line) {
             if(line==null || line.Length>=MaxLine) throw new FormatException("帧长度错误");
             string text=line.TrimEnd('\r','\n');
@@ -84,7 +88,14 @@ namespace Othello.Basic {
             if(comma<1 || text.Length-comma-1!=4 || !ushort.TryParse(text.Substring(comma+1),NumberStyles.AllowHexSpecifier,CultureInfo.InvariantCulture,out expected))
                 throw new FormatException("CRC 格式错误");
             string payload=text.Substring(0,comma);
+            if(payload[0]=='!') {
+                int length;
+                if(payload.Length<6 || payload[4]!=':' ||
+                    !int.TryParse(payload.Substring(1,3),NumberStyles.None,CultureInfo.InvariantCulture,out length) ||
+                    length!=payload.Length-5) throw new FormatException("帧长度错误，棋盘未更新");
+            } else if(payload[0]!='@') throw new FormatException("帧头错误，棋盘未更新");
             if(Crc(payload)!=expected) throw new FormatException("CRC 校验失败，棋盘未更新");
+            if(payload[0]=='!') payload="@"+payload.Substring(5);
             return payload.Split(',');
         }
         public static uint Number(string text) {
@@ -177,12 +188,16 @@ namespace Othello.Basic {
         public void Clear(){ pending.Length=0; dropping=false; }
         public void Feed(string chunk) {
             foreach(char ch in chunk) {
+                if(ch=='@' || ch=='!') {
+                    if(pending.Length>0 && Error!=null) Error("丢弃截断帧，从新帧头恢复");
+                    Clear();
+                }
                 if(ch=='\n') {
                     string completed=!dropping && pending.Length>0 ? pending.ToString()+"\n" : null;
                     pending.Length=0; dropping=false;
                     if(completed!=null && Line!=null) Line(completed);
                 } else if(!dropping) {
-                    if(pending.Length>=Protocol.MaxLine-2) { pending.Length=0; dropping=true; if(Error!=null) Error("接收帧过长，丢弃至下一个 LF"); }
+                    if(pending.Length>=Protocol.MaxLine-2) { pending.Length=0; dropping=true; if(Error!=null) Error("接收帧过长，等待下一帧头或帧尾"); }
                     else pending.Append(ch);
                 }
             }

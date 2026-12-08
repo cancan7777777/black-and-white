@@ -1,24 +1,28 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 
 namespace Othello.Basic {
     public sealed class HostSession : IDisposable {
         internal const string DualClocksRequired="计时需要双钟固件，请更新下位机";
         internal const string PlayerSideRequired="切换执棋颜色需要更新下位机固件";
-        enum RequestKind { Command, Refresh, Poll }
+        const string EnvelopeProbe="@SYNC10";
+        const int ResponseTimeoutMs=1500, IdlePollMs=2000;
+        enum RequestKind { Command, Refresh, Poll, Recovery }
+        static readonly Stopwatch SessionClock=Stopwatch.StartNew();
+        readonly Func<long> milliseconds;
         ITransport transport;
         readonly LineBuffer lines=new LineBuffer();
         readonly Queue<string> log=new Queue<string>();
         uint nextSequence=1, pending, discardedSequence;
         RequestKind pendingKind;
-        DateTime deadline;
-        DateTime nextPoll;
+        long deadline, nextPoll;
         int generation;
         string syncCommand;
         GameMode? pendingMode;
         int? pendingSide;
-        bool computerSupported, stagesSupported, keyboardAiSupported, externalAiSupported, needsSync;
+        bool computerSupported, stagesSupported, keyboardAiSupported, externalAiSupported, needsSync, enveloped;
         public BoardState State { get; private set; }
         public bool Connected { get { return transport!=null; } }
         public bool Waiting { get { return pending!=0 && pendingKind!=RequestKind.Poll; } }
@@ -28,7 +32,9 @@ namespace Othello.Basic {
         public string Message { get; private set; }
         public event Action Changed;
         public Action<Action> Dispatch = delegate(Action action) { action(); };
-        public HostSession() {
+        public HostSession() : this(()=>SessionClock.ElapsedMilliseconds) { }
+        internal HostSession(Func<long> milliseconds) {
+            this.milliseconds=milliseconds;
             lines.Line+=OnLine;
             lines.Error+=delegate(string error) { Report(error); };
             Message="未连接";
@@ -53,16 +59,19 @@ namespace Othello.Basic {
                 }); };
                 State=null;
                 computerSupported=stagesSupported=keyboardAiSupported=externalAiSupported=false;
-                needsSync=true; syncCommand="@SYNC9";
-                nextPoll=DateTime.UtcNow; lines.Clear();
+                needsSync=true; enveloped=false; syncCommand=EnvelopeProbe;
+                nextPoll=milliseconds(); lines.Clear();
                 Report("已连接，正在读取完整棋盘"); Refresh();
             } catch { device.Dispose(); transport=null; throw; }
         }
         public void Disconnect() {
-            generation++; pending=discardedSequence=0; pendingMode=null; State=null; needsSync=true; lines.Clear();
+            generation++; discardedSequence=0; ClearPending(); State=null; needsSync=true; lines.Clear();
             ITransport old=transport; transport=null;
             if(old!=null) old.Dispose();
             Message="未连接"; Notify();
+        }
+        void ClearPending() {
+            pending=0;pendingMode=null;pendingSide=null;
         }
         void Request(string body,RequestKind kind=RequestKind.Command,GameMode? requestedMode=null,int? requestedSide=null) {
             if(transport==null) throw new InvalidOperationException("请先连接");
@@ -72,13 +81,14 @@ namespace Othello.Basic {
             if(pending!=0) discardedSequence=pending;
             uint seq=nextSequence++; if(nextSequence==0) nextSequence=1;
             if(seq==discardedSequence) discardedSequence=0;
-            pending=seq; pendingKind=kind; pendingMode=requestedMode;pendingSide=requestedSide;deadline=DateTime.UtcNow.AddMilliseconds(1500);
-            string frame=Protocol.Frame(body.Replace("{seq}",seq.ToString(CultureInfo.InvariantCulture)));
+            pending=seq; pendingKind=kind; pendingMode=requestedMode;pendingSide=requestedSide;deadline=milliseconds()+ResponseTimeoutMs;
+            string payload=body.Replace("{seq}",seq.ToString(CultureInfo.InvariantCulture));
+            string frame=enveloped?Protocol.Envelope(payload):Protocol.Frame(payload);
             if(kind!=RequestKind.Poll) AddLog("TX "+frame.TrimEnd());
             try {
                 transport.Send(frame);
                 if(kind!=RequestKind.Poll) Notify();
-            } catch { pending=0; pendingMode=null; needsSync=true; throw; }
+            } catch { ClearPending(); needsSync=true; throw; }
         }
         public void Refresh() { Request(syncCommand+",{seq}",RequestKind.Refresh); }
         public void Move(int row,int col) {
@@ -142,48 +152,70 @@ namespace Othello.Basic {
                 requestedSide:side);
         }
         public void Tick() {
-            DateTime now=DateTime.UtcNow;
+            long now=milliseconds();
             if(pending!=0 && now>=deadline) {
-                if(pendingKind==RequestKind.Poll) discardedSequence=pending;
-                pending=0;pendingMode=null;needsSync=true;
-                Report("等待棋盘同步超时，请刷新棋盘或核对串口设置");
+                RequestKind expired=pendingKind;
+                discardedSequence=pending;
+                ClearPending();needsSync=true;
+                if(expired==RequestKind.Recovery) {
+                    if(!enveloped && syncCommand==EnvelopeProbe) {
+                        syncCommand="@SYNC9";
+                        Report("新版同步无应答，正在尝试旧版协议");
+                        TryRead(RequestKind.Recovery);
+                        return;
+                    }
+                    nextPoll=now+IdlePollMs;
+                    Report("棋盘同步超时，可刷新棋盘或检查串口");
+                } else if(expired!=RequestKind.Poll) {
+                    Report(expired==RequestKind.Command?"操作未收到应答，正在读取板端棋盘":"读取超时，正在重新同步");
+                    TryRead(RequestKind.Recovery);
+                    return;
+                } else Report("棋盘更新超时，正在重新同步");
             }
             bool computer=State!=null && State.ComputerTurn;
             bool timed=State!=null && State.Match!=null && State.Match.Mode==GameMode.Timed &&
                 (State.Match.Phase==GamePhase.Running || State.Match.Phase==GamePhase.Editing);
-            if(Connected && pending==0 && (computer || timed) && now>=nextPoll) {
-                nextPoll=now.AddMilliseconds(computer?150:500);
-                try { Request(syncCommand+",{seq}",RequestKind.Poll); } catch(Exception error) { Report(error.Message); }
+            bool keepInSync=enveloped && !(transport is SimulatedTransport);
+            if(Connected && pending==0 && (computer || timed || keepInSync) && now>=nextPoll) {
+                nextPoll=now+(computer?150:timed?500:IdlePollMs);
+                TryRead(RequestKind.Poll);
             }
+        }
+        void TryRead(RequestKind kind) {
+            try { Request(syncCommand+",{seq}",kind); } catch(Exception error) { Report(error.Message); }
         }
         void OnLine(string line) {
             try {
                 string[] fields=Protocol.Fields(line);
+                bool lengthFrame=line[0]=='!';
                 if(fields[0]=="@GAME9" || fields[0]=="@GAME8" || fields[0]=="@GAME7" || fields[0]=="@GAME6" || fields[0]=="@GAME5" || fields[0]=="@GAME4" || fields[0]=="@GAME3" || fields[0]=="@GAME2" ||
                     fields[0]=="@GAME" || fields[0]=="@STATE") {
                     BoardState state=Protocol.ParseState(fields);
                     if(state.Sequence!=0 && state.Sequence==discardedSequence) return;
+                    if(enveloped && !lengthFrame && state.Sequence!=0) return;
                     bool poll=state.Sequence!=0 && state.Sequence==pending && pendingKind==RequestKind.Poll;
                     bool announce=!poll || !Synchronized || state.Revision!=State.Revision;
                     if(announce) AddLog("RX "+line.TrimEnd());
                     if(state.Sequence!=0 && state.Sequence!=pending) { Report("忽略不属于当前请求的 STATE"); return; }
                     bool requestedRefresh=state.Sequence!=0 && pendingKind!=RequestKind.Command;
+                    bool recovered=requestedRefresh && pendingKind==RequestKind.Recovery;
                     // A reset clears the negotiated format before the STM32 broadcasts standby or the S4 opening.
                     bool resetBroadcast=state.Sequence==0 && state.Match==null &&
                         ((state.Revision==2 && state.Status==1 && state.Black==0 && state.White==0) ||
                          (state.Revision==3 && state.Status==0 && state.Turn==1 && state.Black==2 && state.White==2));
-                    if(resetBroadcast && State!=null && State.Match!=null && state.Revision<=State.Revision) {
+                    if(resetBroadcast && State!=null && State.Match!=null && (enveloped || state.Revision<=State.Revision)) {
                         if(pending!=0) discardedSequence=pending;
-                        pending=0;pendingMode=null;
+                        ClearPending();
                         State=null;needsSync=true;
                         computerSupported=stagesSupported=keyboardAiSupported=externalAiSupported=false;
-                        syncCommand="@SYNC9";
+                        enveloped=false;syncCommand=EnvelopeProbe;
                         Report("检测到板端重新启动，正在同步棋盘");
                         try { Refresh(); } catch(Exception error) { Report(error.Message); }
                         return;
                     }
+                    if(enveloped && !lengthFrame) return;
                     if(State!=null && state.Revision<State.Revision && !requestedRefresh) {
-                        if(state.Sequence!=0) { pending=0;pendingMode=null;needsSync=true; }
+                        if(state.Sequence!=0) { ClearPending();needsSync=true; }
                         Report("忽略旧棋盘版本，板卡重启后可刷新棋盘");
                         return;
                     }
@@ -210,11 +242,18 @@ namespace Othello.Basic {
                     GameMode? acknowledgedMode=null;
                     int? acknowledgedSide=null;
                     if(state.Sequence!=0 && state.Sequence==pending) {
-                        if(requestedRefresh) syncCommand=fields[0]=="@GAME9"?"@SYNC9":fields[0]=="@GAME8"?"@SYNC8":fields[0]=="@GAME7"?"@SYNC7":fields[0]=="@GAME6"?"@SYNC6":externalAiSupported?"@SYNC5":keyboardAiSupported?"@SYNC4":stagesSupported?"@SYNC3":
-                            computerSupported?"@SYNC2":state.Match!=null?"@SYNC":"@GET";
+                        if(requestedRefresh) {
+                            enveloped=lengthFrame && fields[0]=="@GAME9";
+                            syncCommand=enveloped?EnvelopeProbe:fields[0]=="@GAME9"?"@SYNC9":fields[0]=="@GAME8"?"@SYNC8":fields[0]=="@GAME7"?"@SYNC7":fields[0]=="@GAME6"?"@SYNC6":externalAiSupported?"@SYNC5":keyboardAiSupported?"@SYNC4":stagesSupported?"@SYNC3":
+                                computerSupported?"@SYNC2":state.Match!=null?"@SYNC":"@GET";
+                            if(pendingKind!=RequestKind.Poll) {
+                                bool idle=enveloped && !state.ComputerTurn && state.Match.Mode!=GameMode.Timed;
+                                nextPoll=milliseconds()+(idle?IdlePollMs:0);
+                            }
+                        }
                         acknowledgedMode=pendingMode;
                         acknowledgedSide=pendingSide;
-                        pending=0;pendingMode=null;pendingSide=null;
+                        ClearPending();
                     }
                     if(acknowledgedMode.HasValue) {
                         string requestedName=GameArchive.ModeName(acknowledgedMode.Value);
@@ -231,23 +270,26 @@ namespace Othello.Basic {
                         Message=state.Match!=null && state.Match.HasPlayerSide && state.PlayerSide==acknowledgedSide.Value?
                             "玩家执"+(state.PlayerSide==2?"白":"黑")+"，黑棋先走":"下位机未确认新的执棋颜色";
                         AddLog(Message);
+                    } else if(recovered) {
+                        Message="已重新同步 · "+Describe(state);AddLog(Message);
                     } else if(announce) Message=Describe(state);
                     Notify();
                 } else if(fields[0]=="@ERROR" && fields.Length==3) {
+                    if(enveloped && !lengthFrame) return;
                     uint seq=Protocol.Number(fields[1]);
                     if(seq!=0 && seq==discardedSequence) return;
                     AddLog("RX "+line.TrimEnd());
                     if(seq!=pending && seq!=0) { Report("忽略旧请求 ERROR"); return; }
                     string reason=fields[2];
                     if(seq==0 && pending!=0) { Report("下位机报告无序号错误："+reason); return; }
-                    if(seq!=0 && pendingKind!=RequestKind.Command && reason=="COMMAND" && syncCommand!="@GET") {
-                        pending=0;
-                        syncCommand=syncCommand=="@SYNC9"?"@SYNC8":syncCommand=="@SYNC8"?"@SYNC7":syncCommand=="@SYNC7"?"@SYNC6":syncCommand=="@SYNC6"?"@SYNC5":syncCommand=="@SYNC5"?"@SYNC4":syncCommand=="@SYNC4"?"@SYNC3":syncCommand=="@SYNC3"?"@SYNC2":
+                    if(seq!=0 && !enveloped && pendingKind!=RequestKind.Command && reason=="COMMAND" && syncCommand!="@GET") {
+                        ClearPending();
+                        syncCommand=syncCommand==EnvelopeProbe?"@SYNC9":syncCommand=="@SYNC9"?"@SYNC8":syncCommand=="@SYNC8"?"@SYNC7":syncCommand=="@SYNC7"?"@SYNC6":syncCommand=="@SYNC6"?"@SYNC5":syncCommand=="@SYNC5"?"@SYNC4":syncCommand=="@SYNC4"?"@SYNC3":syncCommand=="@SYNC3"?"@SYNC2":
                             syncCommand=="@SYNC2"?"@SYNC":"@GET";
                         Refresh();
                         return;
                     }
-                    pending=0;pendingMode=null;
+                    ClearPending();
                     if(reason=="STALE") needsSync=true;
                     Report(reason=="ILLEGAL"?"非法落子：必须至少翻转对方 1 枚棋子":reason=="STALE"?"版本已过期，正在刷新棋盘":
                         reason=="COMPUTER_TURN"?"请等待电脑走白":reason=="STANDBY"?"点阵待机，请按实体 S4 开局":"下位机错误："+reason);

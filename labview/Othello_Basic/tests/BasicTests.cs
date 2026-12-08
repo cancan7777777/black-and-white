@@ -407,22 +407,21 @@ class BasicTests {
                 actual.Parity==Parity.Even && actual.StopBits==StopBits.Two,"serial panel passes the selected parameters to its transport");
             Check(!move.Enabled && board.Board==null &&
                 FindControl<Label>(panel,l=>l.Text=="COM37 · 正在同步")!=null,"opening COM does not confirm a board");
-            WaitForPanel(()=>refresh.Enabled && FindControl<Label>(panel,l=>l.Text=="COM37 · 棋盘待同步")!=null,
-                "handshake timeout is shown separately from an open port");
-            refresh.PerformClick();
+            WaitForPanel(()=>serial.Last.StartsWith("@SYNC10,2,") && !move.Enabled &&
+                FindControl<Label>(panel,l=>l.Text=="COM37 · 正在同步")!=null,
+                "an open port retries the missing handshake without enabling moves");
             serial.Inject(State(2,1,InitialBoard(),1,0,2,2));
             WaitForPanel(()=>move.Enabled && board.Board!=null,"the first valid refresh unlocks moves");
             Check(FindControl<Label>(panel,l=>l.Text=="COM37 · 棋盘已同步")!=null,"link badge identifies the synchronized COM port");
             move.PerformClick();
-            WaitForPanel(()=>refresh.Enabled && !move.Enabled,"move timeout leaves the board read-only");
-            Check(board.Board.Cells==InitialBoard() && serial.Last.StartsWith("@MOVE,3,1,2,3,"),
-                "the timed-out command is not sent twice or applied optimistically");
+            Check(serial.Last.StartsWith("@MOVE,3,1,2,3,") && board.Board.Cells==InitialBoard(),
+                "the move waits for confirmation");
+            WaitForPanel(()=>serial.Last.StartsWith("@GET,4,") && !move.Enabled,"move timeout reads a fresh board and keeps moves disabled");
             serial.Inject(State(3,1,InitialBoard(),1,0,2,2));
             WaitForUi(50);
             Check(!move.Enabled,"late reply to an expired sequence cannot unlock the board");
-            refresh.PerformClick();
             serial.Inject(State(4,1,InitialBoard(),1,0,2,2));
-            WaitForPanel(()=>move.Enabled,"explicit refresh restores the previous position safely");
+            WaitForPanel(()=>move.Enabled,"automatic refresh restores the previous position safely");
             serial.Fail("串口异常");
             WaitForPanel(()=>!move.Enabled && refresh.Enabled,"transport failure requires resynchronization");
             serial.Inject(State(0,1,InitialBoard(),1,0,2,2));
@@ -476,16 +475,18 @@ class BasicTests {
             var move=FindControl<Button>(panel,b=>b.Text=="确认落子");
             var refresh=FindControl<Button>(panel,b=>b.Text=="刷新棋盘");
             var board=FindControl<BoardView>(panel,b=>true);
-            WaitForPanel(()=>serial.Last!=null && serial.Last.StartsWith("@SYNC9,1,"),"serial panel requests the current firmware protocol");
+            WaitForPanel(()=>serial.Last!=null && serial.Last.StartsWith("@SYNC10,1,"),"serial panel requests the current firmware protocol");
             serial.Inject(Protocol.Frame("@ERROR,1,COMMAND"));
-            WaitForPanel(()=>serial.Last.StartsWith("@SYNC8,2,"),"serial panel falls back to the board action protocol");
+            WaitForPanel(()=>serial.Last.StartsWith("@SYNC9,2,"),"serial panel falls back to the player side protocol");
             serial.Inject(Protocol.Frame("@ERROR,2,COMMAND"));
-            WaitForPanel(()=>serial.Last.StartsWith("@SYNC7,3,"),"serial panel falls back to the standby protocol");
+            WaitForPanel(()=>serial.Last.StartsWith("@SYNC8,3,"),"serial panel falls back to the board action protocol");
             serial.Inject(Protocol.Frame("@ERROR,3,COMMAND"));
-            WaitForPanel(()=>serial.Last.StartsWith("@SYNC6,4,"),"serial panel falls back to the clock protocol");
+            WaitForPanel(()=>serial.Last.StartsWith("@SYNC7,4,"),"serial panel falls back to the standby protocol");
             serial.Inject(Protocol.Frame("@ERROR,4,COMMAND"));
-            WaitForPanel(()=>serial.Last.StartsWith("@SYNC5,5,"),"serial panel can fall back to the previous AI protocol");
-            serial.Inject(ExternalState(5,model.State));
+            WaitForPanel(()=>serial.Last.StartsWith("@SYNC6,5,"),"serial panel falls back to the clock protocol");
+            serial.Inject(Protocol.Frame("@ERROR,5,COMMAND"));
+            WaitForPanel(()=>serial.Last.StartsWith("@SYNC5,6,"),"serial panel can fall back to the previous AI protocol");
+            serial.Inject(ExternalState(6,model.State));
             WaitForPanel(()=>board.Board!=null && move.Enabled,"serial panel confirms the ordinary boot board");
 
             File.WriteAllText(EgaroucidEngine.ConfigPath,Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".exe"));
@@ -497,7 +498,7 @@ class BasicTests {
             serial.Inject(ExternalState(0,model.State));
             WaitForPanel(()=>board.Board.ExternalAiTurn && !move.Enabled &&
                 FindControl<Label>(panel,l=>l.Text.Contains("EN 未落子"))!=null,"without EN the physical white turn stays reserved");
-            Check(serial.Last.StartsWith("@SYNC5,5,") && board.Board.Revision==3,"missing engine sends no fallback move");
+            Check(serial.Last.StartsWith("@SYNC5,6,") && board.Board.Revision==3,"missing engine sends no fallback move");
             string blackMoveOdds=WaitForLiveOdds(panel,board.Board,"hardware black move updates live odds without EN");
             Check(openingOdds!=blackMoveOdds,"hardware opening and D3 have distinct displayed probabilities");
 
@@ -505,15 +506,15 @@ class BasicTests {
             FindControl<ComboBox>(panel,c=>c.Items.Contains("AI 对弈")).SelectedItem="AI 对弈";
             FindControl<NumericUpDown>(panel,n=>n.Maximum==60).Value=60;
             refresh.PerformClick();
-            serial.Inject(ExternalState(6,model.State));
-            WaitForPanel(()=>serial.Last.StartsWith("@AI,7,3,"),"real EN returns a versioned white move after the level-60 search times out",12000);
+            serial.Inject(ExternalState(7,model.State));
+            WaitForPanel(()=>serial.Last.StartsWith("@AI,8,3,"),"real EN returns a versioned white move after the level-60 search times out",12000);
             Check(FindControl<TextBox>(panel,t=>t.Multiline&&t.ReadOnly).Text.Contains("本手改用限时搜索"),
                 "the timed retry is automatic and recorded in the communication log");
             string[] command=Protocol.Fields(serial.Last);
             uint before=model.State.Revision;
             model.EngineMove((int)Protocol.Number(command[3]),(int)Protocol.Number(command[4]));
             Check(model.State.Revision!=before && model.State.Turn==1,"the real device state machine accepts the EN move");
-            serial.Inject(ExternalState(7,model.State));
+            serial.Inject(ExternalState(8,model.State));
             WaitForPanel(()=>board.Board.Turn==1 && board.Board.Black==3 && board.Board.White==3 && move.Enabled,
                 "the verified reply returns control to black");
             string whiteMoveOdds=WaitForLiveOdds(panel,board.Board,"hardware-confirmed EN reply updates live odds");
@@ -728,12 +729,12 @@ class BasicTests {
                 var start=FindControl<Button>(panel,b=>b.Text=="开始");
                 var apply=FindControl<Button>(panel,b=>b.Name=="applyNewGame");
                 var board=FindControl<BoardView>(panel,b=>true);
-                WaitForPanel(()=>serial.Last!=null && serial.Last.StartsWith("@SYNC9,1,"),"the panel requests standby-aware synchronization");
+                WaitForPanel(()=>serial.Last!=null && serial.Last.StartsWith("@SYNC10,1,"),"the panel requests standby-aware synchronization");
                 serial.Inject(Protocol.Frame("@GAME7,1,2,0,1,0,0,"+new string('0',64)+",0,3,1,0,0,0,0,0,3,180,0,0,0,0,0,1"));
                 WaitForPanel(()=>board.Board!=null && board.Board.Standby && !move.Enabled && !start.Enabled && !apply.Enabled,
                     "the host confirms standby and disables game controls");
                 Check(FindControl<Label>(panel,l=>l.Text=="待机 · 按实体 S4 开局")!=null,"the host displays the hardware switch instruction");
-                Check(serial.Last.StartsWith("@SYNC9,"),"queued mode does not send a command while the board is in standby");
+                Check(serial.Last.StartsWith("@SYNC10,"),"queued mode does not send a command while the board is in standby");
                 serial.Inject(Protocol.Frame("@GAME7,0,3,1,0,2,2,"+InitialBoard()+",0,0,2,0,0,0,0,0,0,180,0,4,0,0,0,0"));
                 WaitForPanel(()=>serial.Last.StartsWith("@CTL,2,3,MODE,1,180,"),
                     "opening the standby board sends the queued challenge command without another click");
@@ -844,19 +845,81 @@ class BasicTests {
         }
     }
 
+    static void CheckLinkRecovery() {
+        const string openingFields=",0,0,1,0,0,0,0,0,0,180,0,4,0,0,0,0,0,0,0,0,0,1";
+        const string moveFields=",0,0,1,0,0,0,0,0,0,180,0,8,0,0,0,0,1,0,0,0,0,1";
+        string opening=Protocol.Envelope("@GAME9,1,1,1,0,2,2,"+InitialBoard()+openingFields);
+        char[] changed=InitialBoard().ToCharArray();changed[19]=changed[27]='1';
+        string landed=new string(changed)+moveFields;
+        long clock=0;
+        using(var host=new HostSession(()=>clock)) {
+            var serial=new FakeTransport();
+            host.Connect(serial);
+            Check(serial.Last.StartsWith("@SYNC10,1,"),"connect sends the legacy-readable envelope probe");
+            serial.Inject(opening.Substring(0,20)+opening);
+            Check(host.Synchronized && host.State.Revision==1,"a new header recovers from a truncated frame without a newline");
+            host.Move(2,3);
+            Check(serial.Last[0]=='!' && Protocol.Fields(serial.Last)[0]=="@PLAY","negotiated mutations include an explicit length");
+            serial.Inject(Protocol.Frame("@GAME9,2,2,2,0,4,1,"+landed));
+            serial.Inject(Protocol.Frame("!001:GAME9,2,2,2,0,4,1,"+landed));
+            Check(host.Waiting && host.State.Revision==1,"a downgrade or a wrong length with valid CRC cannot acknowledge a move");
+            clock=1500;host.Tick();
+            Check(host.Waiting && !host.Synchronized && Protocol.Fields(serial.Last)[0]=="@SYNC10" &&
+                Protocol.Fields(serial.Last)[1]=="3","lost move acknowledgement sends a new read rather than playing again");
+            serial.Inject(Protocol.Envelope("@GAME9,2,2,2,0,4,1,"+landed));
+            Check(host.Waiting && host.State.Revision==1,"the late acknowledgement cannot replace the recovery request");
+            serial.Inject(Protocol.Envelope("@GAME9,3,2,2,0,4,1,"+landed));
+            Check(host.Synchronized && host.State.Revision==2 && !host.Waiting,"recovery confirms the move exactly once");
+            clock=3500;host.Tick();
+            Check(Protocol.Fields(serial.Last)[1]=="4","idle polling can recover a lost keypad broadcast");
+            serial.Inject(Protocol.Envelope("@GAME9,4,3,1,0,2,2,"+InitialBoard()+openingFields));
+            Check(host.State.Revision==3,"idle poll reconciles the missing update");
+        }
+        clock=0;
+        using(var host=new HostSession(()=>clock)) {
+            var serial=new FakeTransport();
+            host.Connect(serial);
+            clock=1500;host.Tick();
+            Check(serial.Last.StartsWith("@SYNC10,2,"),"a lost initial probe is retried once");
+            clock=3000;host.Tick();
+            Check(serial.Last.StartsWith("@SYNC9,3,"),"an older device that ignores the probe is still reachable");
+        }
+    }
+
+    static void CheckTeamPersistence() {
+        string directory=Path.Combine(Path.GetTempPath(),"Othello-Team-"+Guid.NewGuid().ToString("N"));
+        string path=Path.Combine(directory,"Team.txt");
+        try {
+            using(var panel=new OthelloPanel(new GameArchive(directory),null,new BackgroundMusic(directory),path)) {
+                var input=FindControl<TextBox>(panel,text=>text.Name=="projectMembers");
+                Check(input.Text=="","the new setup leaves team names for the user");
+                input.Text="棋室测试成员";
+                panel.Shutdown();
+                input.Text="棋室测试成员、演示成员";
+                panel.Shutdown();
+            }
+            using(var panel=new OthelloPanel(new GameArchive(directory),null,new BackgroundMusic(directory),path)) {
+                Check(FindControl<TextBox>(panel,text=>text.Name=="projectMembers").Text=="棋室测试成员、演示成员",
+                    "the last saved team names appear again after recreating the VI panel");
+            }
+        } finally {
+            if(Directory.Exists(directory)) Directory.Delete(directory,true);
+        }
+    }
+
     static void CheckAdvanced() {
         using(var host=new HostSession()) {
             var legacy=new FakeTransport();
             host.Connect(legacy);
-            var probes=new[]{"@SYNC9","@SYNC8","@SYNC7","@SYNC6","@SYNC5","@SYNC4","@SYNC3","@SYNC2","@SYNC","@GET"};
+            var probes=new[]{"@SYNC10","@SYNC9","@SYNC8","@SYNC7","@SYNC6","@SYNC5","@SYNC4","@SYNC3","@SYNC2","@SYNC","@GET"};
             for(int i=0;i<probes.Length;i++) {
                 int sequence=i+1;
                 Check(legacy.Last.StartsWith(probes[i]+","+sequence+","),"negotiation tries "+probes[i]);
                 if(i<probes.Length-1) legacy.Inject(Protocol.Frame("@ERROR,"+sequence+",COMMAND"));
             }
-            legacy.Inject(State(10,1,InitialBoard(),1,0,2,2));
+            legacy.Inject(State(11,1,InitialBoard(),1,0,2,2));
             host.Move(2,3);
-            Check(legacy.Last.StartsWith("@MOVE,11,"),"legacy host move format preserved");
+            Check(legacy.Last.StartsWith("@MOVE,12,"),"legacy host move format preserved");
         }
         using(var host=new HostSession()) {
             var oldAdvanced=new FakeTransport();
@@ -880,7 +943,7 @@ class BasicTests {
             restarted.Inject(Protocol.Frame("@GAME7,1,290,1,0,2,2,"+InitialBoard()+",0,0,22,0,0,0,0,0,0,180,0,4,0,0,0,0"));
             host.Control(GameControl.Mode,GameMode.Challenge,180);
             restarted.Inject(State(0,2,new string('0',64),0,1,0,0));
-            Check(!host.Synchronized && restarted.Last.StartsWith("@SYNC9,3,"),
+            Check(!host.Synchronized && restarted.Last.StartsWith("@SYNC10,3,"),
                 "a reset while connected discards the old command and renegotiates the board");
             restarted.Inject(Protocol.Frame("@ERROR,2,STALE"));
             Check(host.Waiting,"a stale reply from before reset cannot cancel the new synchronization");
@@ -942,7 +1005,7 @@ class BasicTests {
             FindControl<ComboBox>(panel,c=>c.Items.Contains("真实串口")).SelectedItem="真实串口";
             FindControl<ComboBox>(panel,c=>c.DropDownStyle==ComboBoxStyle.DropDown).Text="COM37";
             FindControl<Button>(panel,b=>b.Text=="连接").PerformClick();
-            WaitForPanel(()=>serial.Last!=null&&serial.Last.StartsWith("@SYNC9,1,"),"clock panel requests the newest split-clock format");
+            WaitForPanel(()=>serial.Last!=null&&serial.Last.StartsWith("@SYNC10,1,"),"clock panel requests the newest split-clock format");
             string fields=",2,1,0,2,2,"+InitialBoard()+",2,0,2,0,0,";
             const string scores=",0,0,0,180,0,4,0,";
             serial.Inject(Protocol.Frame("@GAME6,1"+fields+"178800"+scores+"178800,180000"));
@@ -1333,6 +1396,8 @@ class BasicTests {
             CheckStandbyPanel();
             CheckShadowCopy();
             CheckAdvanced();
+            CheckLinkRecovery();
+            CheckTeamPersistence();
             CheckClockPanel();
             CheckOutcomes();
             CheckLegacyTimeout();

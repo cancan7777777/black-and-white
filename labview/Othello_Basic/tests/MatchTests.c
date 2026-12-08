@@ -434,9 +434,39 @@ static void test_white_player(void)
           "external AI can play the black opening, leaving white for the player");
 }
 
+static void check_length_envelope(void)
+{
+    OtMatch match;
+    OtStateFormat format = OT_FORMAT_BASIC;
+    char response[OT_LINE_MAX];
+    int length;
+    ot_match_init(&match);
+    length = ot_match_command(&match, &format, "@SYNC10,1,6AE9\n", response, sizeof(response));
+    check(length > 0 && response[0] == '!' && strstr(response, ":GAME9,1,1,") &&
+          format == OT_FORMAT_ENVELOPE, "SYNC10 negotiates the length envelope");
+    length = ot_match_command(&match, &format, "!001:PLAY,2,1,2,3,14DA\n", response, sizeof(response));
+    check(length > 0 && strstr(response, ":ERROR,0,LENGTH,") && match.game.revision == 1u,
+          "a CRC-valid bad length does not change match state");
+    length = ot_match_command(&match, &format, "!012:PLAY,2,1,2,3,0000\n", response, sizeof(response));
+    check(length > 0 && strstr(response, ":ERROR,0,CRC,") && match.game.revision == 1u,
+          "a bad CRC does not change match state");
+    length = ot_match_command(&match, &format, "!012:PLAY,2,1,2,3,3785\n", response, sizeof(response));
+    check(length > 0 && strstr(response, ":GAME9,2,2,") && match.game.black == 4u,
+          "a valid envelope acknowledges the applied move");
+    length = ot_match_command(&match, &format, "!012:PLAY,2,1,2,3,3785\n", response, sizeof(response));
+    check(length > 0 && strstr(response, ":ERROR,2,STALE,") && match.game.revision == 2u,
+          "replaying a delivered command does not apply the move twice");
+    length = ot_match_state(&match, format, 0u, response, sizeof(response));
+    check(length > 0 && strstr(response, ":GAME9,0,2,"), "keypad broadcasts use the negotiated envelope");
+    length = ot_match_command(&match, &format, "@SYNC9,10,BC26\n", response, sizeof(response));
+    check(length > 0 && !strncmp(response, "@GAME9,10,2,", 12u) && format == OT_FORMAT_PLAYER_SIDE,
+          "an older host can negotiate the legacy envelope again");
+}
+
 int main(void)
 {
     OtMatch m;
+    check_length_envelope();
     ot_match_init(&m);
     check(ot_match_control(&m,OT_SET_MODE,OT_CHALLENGE,180u),"challenge configured");
     forced_finish(&m,OT_WHITE);
