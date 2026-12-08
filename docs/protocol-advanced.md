@@ -15,10 +15,17 @@
 
 ## 串口帧
 
-ASCII，逗号分隔，最后加 CRC-16/CCITT-FALSE 四位十六进制及 LF。缓冲上限 192 字节，坐标从 0 开始，序号 0 保留给下位机主动同步。变更命令使用最新修订号 `rev`，旧修订号返回 `STALE`。棋盘编码空、黑、白分别为 `0`、`1`、`2`。
+串口发送 ASCII，收发缓冲为 224 字节（含 C 字符串结尾）。坐标从 0 开始，棋盘编码空、黑、白分别为 `0`、`1`、`2`。
+
+新版采用 `!LLL:CMD,seq,data,CCCC\n`。帧头为 `!`，`LLL` 为三位十进制长度，表示从命令字到校验前分隔符之前的 ASCII 字节数。校验 `CCCC` 为 CRC-16/CCITT-FALSE 的四位十六进制，覆盖从 `!` 到校验前分隔符之前的内容，包含长度字段。LF 为帧尾。例如 `!012:PLAY,2,1,2,3,3785\n`。收发时检测帧头、长度和 CRC，遇到下一帧头可恢复截断的帧。
+
+上位机先发旧格式的 `@SYNC10,seq,CRC\n` 探测。支持新版的板返回带长度的 `GAME9`，之后请求、应答和主动上报均使用带长度的格式。收到 `COMMAND` 时逐级回退到 `@SYNC9` 及更旧版本。初次探测静默时，重试一次后再尝试 `@SYNC9`。旧格式保持 `@CMD,seq,data,CCCC\n`，CRC 覆盖从 `@` 到校验前分隔符之前的内容。
 
 | 主机请求 | 用途 |
 |---|---|
+| `@SYNC10,seq` | 协商新版带长度的完整状态，载荷字段与 `GAME9` 相同 |
+| `@SYNC9,seq` | 读取带执棋颜色的完整状态，使用旧格式 |
+| `@SYNC8,seq` | 读取悔棋和编辑动作信息 |
 | `@SYNC7,seq` | 读取含实体待机标志的完整状态，启用 `@GAME7` 回复和主动上报 |
 | `@SYNC6,seq` | 读取黑白双方时钟及当前完整状态，启用 `@GAME6` 回复和主动上报 |
 | `@SYNC5,seq` | 读取当前模式及四关计分，启用 `@GAME5` 回复和主动上报 |
@@ -27,8 +34,8 @@ ASCII，逗号分隔，最后加 CRC-16/CCITT-FALSE 四位十六进制及 LF。�
 | `@SYNC2,seq` | 读取和 `@SYNC` 相同的棋盘字段，回复 `@GAME2` 表示支持电脑走白 |
 | `@SYNC,seq` | 读取全部棋盘、进阶状态和剩余时间 |
 | `@PLAY,seq,rev,row,col` | 确认普通落子 |
-| `@AI,seq,rev,row,col` | 提交 Egaroucid 白棋，仅在 AI 对弈的白方回合有效 |
-| `@CTL,seq,rev,op,value,seconds` | `START`、`PAUSE`、`RESUME`、`END`、`RESTART`、`MODE`、`EDIT`。`MODE` 指定 `value` 和 `seconds`，其他命令填 `0,0` |
+| `@AI,seq,rev,row,col` | 提交 Egaroucid 应手，仅在其执棋一方的回合有效 |
+| `@CTL,seq,rev,op,value,seconds` | `START`、`PAUSE`、`RESUME`、`END`、`RESTART`、`MODE`、`EDIT`、`UNDO`、`SIDE`。`MODE` 指定模式和时长，`SIDE` 填玩家颜色及 `0`，其余填 `0,0` |
 | `@EDIT,seq,rev,row,col,piece` | 编辑指定格，仅编辑阶段有效 |
 
 扩展成功帧 `@GAME,seq,rev,turn,status,black,white,cells,mode,phase,round,total,losses,remainingMs,elapsedMs,edited,result,limitSeconds`。
@@ -42,4 +49,10 @@ ASCII，逗号分隔，最后加 CRC-16/CCITT-FALSE 四位十六进制及 LF。�
 - `mode` 为本局存档模式，普通 `0`、闯关 `1`、计时 `2`、EN 对弈 `4`。模式 `3` 保留给旧固件的板载 AI 档案。旧协商格式读取新版 EN 局时按普通 `0` 显示棋盘。`phase` 为运行 `0`、暂停 `1`、编辑 `2`、结束 `3`。`@GAME4`、`@GAME5` 的闯关 `WIN`／`OVER` 保留 `mode=1` 和关卡分数，上位机同时标明已退出闯关。
 - `result` 为进行中 `0`、自然终局 `1`、时间到 `2`、主动退出 `3`、`WIN` 为 `4`、`OVER` 为 `5`。时间到时双钟中归零的一方判负。旧帧缺少双方时钟时，可从同一局、棋盘未变的上一修订号取出当时回合。无法确定时显示「超时（胜方未知）」。
 - `round` 标识当前设备会话内的局号。轮询计时可返回相同修订号、不同剩余时间，收包时无需重放动作。
-- 错误帧保持 `@ERROR,seq,reason`。电脑回合提交人工落子返回 `COMPUTER_TURN`，在非 EN 回合提交 AI 指令返回 `NOT_AI_TURN`。主动同步为当前协商格式，序号为 0。新主机先探测 `@SYNC7`，遇到 `COMMAND` 依次回退到 `@SYNC6`、`@SYNC5`、`@SYNC4`、`@SYNC3`、`@SYNC2`、`@SYNC` 和 `@GET`。旧版 `@GET`／`@MOVE` 使用 `@STATE`。
+- 错误帧载荷为 `ERROR,seq,reason`。电脑回合提交人工落子返回 `COMPUTER_TURN`，在非 EN 回合提交 AI 指令返回 `NOT_AI_TURN`。旧版 `@GET`／`@MOVE` 使用 `@STATE`。
+
+## 应答与恢复
+
+- 下位机用相同请求序号应答，成功返回完整状态，失败返回原因。序号 0 用于主动上报，无法可靠识别请求时也用 0 报错。变更命令附最新棋盘修订号 `rev`，过期或重复送达的旧修订号返回 `STALE`。
+- 1500 ms 未收到匹配应答时记为超时。上位机保留已确认棋盘，并发起新序号的只读同步。只读响应确认板端是否已执行该动作，迟到应答不能结束新的请求。收到 `STALE` 时也请求完整棋盘。
+- 新版串口连接平时每 2 秒读取一次完整状态，可以补回漏掉的实体按键上报。板载电脑回合和双钟计时沿用更快的读取周期。

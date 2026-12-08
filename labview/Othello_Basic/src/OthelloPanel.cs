@@ -285,7 +285,7 @@ namespace Othello.Basic {
             }
         }
         const int EgaroucidModeIndex=3;
-        static readonly string[] ModeTitles={"普通对弈","闯关模式","双钟计时","AI 对弈"};
+        static readonly string[] ModeTitles={"普通对弈","闯关模式",GameArchive.ModeName(GameMode.Timed),"AI 对弈"};
         static readonly string[] ModeDetails={"本地双人，黑白轮流下棋","累计得分通过四关，可选执棋颜色",
             "每方独立计时，超时判负","对弈 Egaroucid，可选执棋颜色"};
         const int WH_GETMESSAGE=3,PM_REMOVE=1,WM_NULL=0,WM_KEYDOWN=0x0100,WM_GETDLGCODE=0x0087,GA_ROOT=2;
@@ -727,7 +727,10 @@ namespace Othello.Basic {
         readonly Label limitLabel=Label("时长 (s)");
         readonly TableLayoutPanel modeFields=Grid(3,19,0);
         readonly TextBox log=new TextBox();
-        readonly TextBox projectMembers=new TextBox { Name="projectMembers",AccessibleName="项目成员",MaxLength=120,ImeMode=ImeMode.NoControl,TabStop=false };
+        readonly TextBox projectMembers=new TextBox { Name="projectMembers",AccessibleName="团队姓名",MaxLength=120,ImeMode=ImeMode.NoControl };
+        static readonly string UserFolder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Othello.Basic");
+        readonly string teamFile;
+        string savedTeam;
         readonly Label pageTitle=Label("普通对弈"),pageDetail=Label(""),engineFile=Label("");
         readonly NumericUpDown preferredLevel=new NumericUpDown { Name="preferredLevel",Minimum=0,Maximum=60,Value=5 };
         readonly NumericUpDown preferredSeconds=new NumericUpDown { Name="preferredSeconds",Minimum=1,Maximum=3600,Value=180 };
@@ -757,14 +760,16 @@ namespace Othello.Basic {
         BoardState oddsPending,oddsPosition;
         WinRates odds;
         public bool Stopped { get { return stopped; } }
-        public OthelloPanel() : this(new GameArchive(Path.Combine(Environment.GetFolderPath(
-            Environment.SpecialFolder.LocalApplicationData),"Othello.Basic","Games"))) { }
+        public OthelloPanel() : this(new GameArchive(Path.Combine(UserFolder,"Games")),null,
+            new BackgroundMusic(UserFolder),Path.Combine(UserFolder,"Team.txt")) { }
         internal OthelloPanel(GameArchive archive,Func<SerialSettings,ITransport> serialFactory=null) :
-            this(archive,serialFactory,new BackgroundMusic(Path.Combine(Environment.GetFolderPath(
-                Environment.SpecialFolder.LocalApplicationData),"Othello.Basic"))) { }
-        internal OthelloPanel(GameArchive archive,Func<SerialSettings,ITransport> serialFactory,BackgroundMusic music) {
+            this(archive,serialFactory,new BackgroundMusic(UserFolder),null) { }
+        internal OthelloPanel(GameArchive archive,Func<SerialSettings,ITransport> serialFactory,BackgroundMusic music) :
+            this(archive,serialFactory,music,null) { }
+        internal OthelloPanel(GameArchive archive,Func<SerialSettings,ITransport> serialFactory,BackgroundMusic music,string teamFile) {
             this.archive=archive;
             this.music=music;
+            this.teamFile=teamFile;
             session=serialSession;
             recorder=archive;
             this.serialFactory=serialFactory??(settings=>new SerialTransport(settings));
@@ -772,11 +777,40 @@ namespace Othello.Basic {
             Size=new Size(1060,720);MinimumSize=new Size(1000,660);
             BackColor=Canvas;ForeColor=Ink;Font=new Font("Microsoft YaHei UI",10);
             Build();
+            LoadTeam();
             music.StateChanged+=MusicStateChanged;
             serialSession.Dispatch=delegate(Action action) { if(!IsDisposed && IsHandleCreated) BeginInvoke(action); };
             serialSession.Changed+=RenderSerial;
             timer.Interval=100;timer.Tick+=delegate { session.Tick(); StartQueuedSerialMode(); TickEgaroucid(); TickLiveOdds(); };
             Render();
+        }
+        void LoadTeam() {
+            if(teamFile==null) return;
+            try {
+                if(!File.Exists(teamFile)) return;
+                string text=File.ReadAllText(teamFile).Trim().Replace('\r',' ').Replace('\n',' ');
+                savedTeam=projectMembers.Text=text.Substring(0,Math.Min(text.Length,projectMembers.MaxLength));
+            } catch(IOException) { }
+            catch(UnauthorizedAccessException) { }
+        }
+        void SaveTeam() {
+            if(teamFile==null) return;
+            string text=projectMembers.Text.Trim();
+            if(text==(savedTeam??"")) return;
+            string pendingFile=teamFile+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try {
+                Directory.CreateDirectory(Path.GetDirectoryName(teamFile));
+                File.WriteAllText(pendingFile,text);
+                if(File.Exists(teamFile)) File.Replace(pendingFile,teamFile,null);
+                else File.Move(pendingFile,teamFile);
+                savedTeam=text;
+            } catch(IOException) { session.Report("团队姓名保存失败"); }
+            catch(UnauthorizedAccessException) { session.Report("团队姓名保存失败"); }
+            finally {
+                try { File.Delete(pendingFile); }
+                catch(IOException) { }
+                catch(UnauthorizedAccessException) { }
+            }
         }
         internal static Label Label(string text) {
             return new Label { Text=text,Dock=DockStyle.Fill,ForeColor=Muted,TextAlign=ContentAlignment.MiddleLeft };
@@ -893,7 +927,7 @@ namespace Othello.Basic {
                 }
             };
             title.Controls.Add(new Label { Text="智能黑白棋对弈系统",Dock=DockStyle.Fill,BackColor=Color.Transparent,
-                TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font.FontFamily,16.5f,FontStyle.Bold),
+                TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font.FontFamily,19,FontStyle.Bold),
                 ForeColor=Color.White },0,0);
             var headerDetails=Grid(1,26,0);
             headerDetails.BackColor=Color.Transparent;
@@ -905,21 +939,24 @@ namespace Othello.Basic {
             headerDetails.Controls.Add(connection,0,0);
             var members=Grid(2,0);
             members.BackColor=Color.Transparent;
-            members.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,74);
-            var membersLabel=Label("项目成员");
+            members.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,83);
+            var membersLabel=Label("团队姓名");
             membersLabel.BackColor=Color.Transparent;
             membersLabel.ForeColor=Color.FromArgb(203,213,225);
+            membersLabel.Font=new Font(Font.FontFamily,11);
             membersLabel.Margin=new Padding(0,2,4,0);
             projectMembers.Dock=DockStyle.Fill;
             projectMembers.Margin=new Padding(0,3,0,0);
             projectMembers.BorderStyle=BorderStyle.FixedSingle;
             projectMembers.BackColor=Color.FromArgb(248,250,252);
             projectMembers.ForeColor=Ink;
+            projectMembers.Font=new Font(Font.FontFamily,11.5f);
             projectMembers.HandleCreated+=delegate { SendMessage(projectMembers.Handle,0x1501,IntPtr.Zero,"输入成员姓名…"); };
             projectMembers.KeyDown+=delegate(object sender,KeyEventArgs e) {
-                if(e.KeyCode==Keys.Enter) { e.SuppressKeyPress=true;board.Focus(); }
+                if(e.KeyCode==Keys.Enter) { e.SuppressKeyPress=true;SaveTeam();board.Focus(); }
             };
-            tips.SetToolTip(projectMembers,"可填写或修改项目小组成员姓名");
+            projectMembers.Validated+=delegate { SaveTeam(); };
+            tips.SetToolTip(projectMembers,"填写小组成员姓名，按 Enter 或离开输入框保存到本机");
             members.Controls.Add(membersLabel,0,0);members.Controls.Add(projectMembers,1,0);
             headerDetails.Controls.Add(members,0,1);
             title.Controls.Add(headerDetails,1,0);
@@ -952,6 +989,7 @@ namespace Othello.Basic {
             });
             Button(navReplay,"回放与排行",delegate { Safe(OpenArchive); });
             Button(navSettings,"设置",delegate { Safe(OpenSettings); });
+            navigation.Font=new Font(Font.FontFamily,11.5f);
             navigation.Controls.AddRange(new Control[]{navHome,navMatch,navReplay,navSettings});
             return navigation;
         }
@@ -1049,7 +1087,7 @@ namespace Othello.Basic {
             var clocks=Card(Grid(2,34,0));
             clocks.Padding=new Padding(15,4,15,4);
             clocks.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,88);
-            var timeHeading=Label("双钟计时");
+            var timeHeading=Label(GameArchive.ModeName(GameMode.Timed));
             timeHeading.Font=new Font(Font.FontFamily,14,FontStyle.Bold);
             clocks.Controls.Add(timeHeading,0,0);
             clocks.SetColumnSpan(timeHeading,2);
@@ -1340,12 +1378,12 @@ namespace Othello.Basic {
             grid.Controls.Add(input,column+1,0);
         }
         Control BuildSidebar() {
-            var sidebar=Card(Grid(1,26,32,49,46,31,49,39,19,0,44));
+            var sidebar=Card(Grid(1,32,32,49,46,31,49,39,19,0,44));
             sidebar.RowStyles[2]=scoreRow;
             sidebar.Padding=new Padding(12,5,12,4);
             turn.Dock=DockStyle.Fill;
             turn.TextAlign=ContentAlignment.MiddleLeft;
-            turn.Font=new Font(Font.FontFamily,13,FontStyle.Bold);
+            turn.Font=new Font(Font.FontFamily,15,FontStyle.Bold);
             sidebar.Controls.Add(turn,0,0);
             var pieces=Grid(2,0);
             blackCount.BackColor=Warm;whiteCount.BackColor=Cool;
@@ -1384,7 +1422,7 @@ namespace Othello.Basic {
             settings.ColumnStyles[0].Width=50;
             settings.ColumnStyles[1].Width=21;
             settings.ColumnStyles[2].Width=29;
-            Combo(gameMode,new[]{"普通","闯关","计时",GameArchive.ModeName(GameMode.ExternalAi)},0);
+            Combo(gameMode,new[]{"普通","闯关",GameArchive.ModeName(GameMode.Timed),GameArchive.ModeName(GameMode.ExternalAi)},0);
             gameMode.SelectedIndexChanged+=delegate {
                 if(!selectingFromBoard) modeSelectionPending=true;
                 UpdateModeInput();
@@ -1413,6 +1451,8 @@ namespace Othello.Basic {
             Button(move,"确认落子",delegate { Safe(delegate { session.Move((int)row.Value-1,(int)col.Value-1); });FocusBoard(); },
                 "在选中格落子（Enter，或直接双击棋盘格）",Tone.Primary);
             Button(undo,"悔棋",delegate { Command(GameControl.Undo);FocusBoard(); },"撤销上一步；人机对局撤销一组应手（Ctrl+Z）");
+            move.Font=new Font(Font.FontFamily,12.5f,FontStyle.Bold);
+            undo.Font=new Font(Font.FontFamily,11.5f);
             coordinates.Controls.Add(move,2,0);coordinates.SetRowSpan(move,2);
             coordinates.Controls.Add(undo,3,0);coordinates.SetRowSpan(undo,2);
             sidebar.Controls.Add(coordinates,0,5);
@@ -1475,6 +1515,7 @@ namespace Othello.Basic {
                 Render(); TickLiveOdds();
             };
             actions.Controls.AddRange(new Control[]{startGame,pauseGame,resumeGame,restartGame,endGame,switchSide,liveOdds});
+            actions.Font=new Font(Font.FontFamily,11.5f);
             return actions;
         }
         void UpdateModeInput() {
@@ -1778,6 +1819,7 @@ namespace Othello.Basic {
         public void Shutdown() {
             stopped=true;
             if(InvokeRequired) { if(IsHandleCreated) BeginInvoke(new Action(Shutdown));return; }
+            SaveTeam();
             active=false;RemoveKeyHook();timer.Stop();music.Deactivate();CloseConnections();ShowPage(menuPage);Render();
         }
         void Disconnect() { Safe(CloseConnections); }
@@ -2039,6 +2081,7 @@ namespace Othello.Basic {
         protected override void Dispose(bool disposing) {
             if(disposing && !IsDisposed) {
                 active=false;stopped=true;
+                SaveTeam();
                 music.StateChanged-=MusicStateChanged;
                 music.Dispose();
                 RemoveKeyHook();timer.Dispose();tips.Dispose();
