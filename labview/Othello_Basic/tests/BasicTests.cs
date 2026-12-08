@@ -249,7 +249,7 @@ class BasicTests {
             string casualCells=board.Board.Cells;
             home.PerformClick();
             FindControl<Button>(panel,b=>b.Name=="enterMode2").PerformClick();
-            Check(pageTitle.Text=="双钟计时" && board.Board.Match.Mode==GameMode.Timed &&
+            Check(pageTitle.Text=="计时模式" && board.Board.Match.Mode==GameMode.Timed &&
                 board.Board.Match.BlackRemainingMs==45000 && board.Board.Cells==InitialBoard(),
                 "timed card immediately starts an independent game using the chosen double clock");
             move.PerformClick();
@@ -1068,17 +1068,17 @@ class BasicTests {
                 "a timed settlement archives both clocks");
             Check(timed!=null && GameArchive.Outcome(timed)=="白棋胜",
                 "the archived timed round keeps the timeout loser even though black holds more discs");
-            var modes=FindControl<ComboBox>(panel,c=>c.Items.Contains("计时"));
+            var modes=FindControl<ComboBox>(panel,c=>c.Items.Contains("计时模式"));
             var apply=FindControl<Button>(panel,b=>b.Name=="applyNewGame");
             var restart=FindControl<Button>(panel,b=>b.Text=="重开本局");
-            modes.SelectedItem="计时";
+            modes.SelectedItem="计时模式";
             apply.PerformClick();
             Check(serial.Last.StartsWith("@CTL,10,5,MODE,2,180,"),"serial board with confirmed dual clocks accepts timed mode");
             serial.Inject(Protocol.Frame("@GAME5,10,6,1,0,2,2,"+InitialBoard()+",2,0,3,0,0,180000,0,0,0,180,0,4,0"));
             WaitForPanel(()=>clock.Text==HostSession.DualClocksRequired && !move.Enabled && !restart.Enabled,
                 "a one-clock reply is incompatible even if the mode field says timed");
             Check(apply.Enabled && FindControl<Label>(panel,l=>l.Text.StartsWith("旧固件共用计时"))==null &&
-                !log.Text.Contains("已切换 · 计时"),"legacy reply explains the upgrade without presenting a shared clock");
+                !log.Text.Contains("已切换 · 计时模式"),"legacy reply explains the upgrade without presenting a shared clock");
         }
         } finally {
             if(Directory.Exists(archiveFolder)) {

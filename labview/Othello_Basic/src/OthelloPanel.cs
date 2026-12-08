@@ -285,7 +285,7 @@ namespace Othello.Basic {
             }
         }
         const int EgaroucidModeIndex=3;
-        static readonly string[] ModeTitles={"普通对弈","闯关模式","双钟计时","AI 对弈"};
+        static readonly string[] ModeTitles={"普通对弈","闯关模式",GameArchive.ModeName(GameMode.Timed),"AI 对弈"};
         static readonly string[] ModeDetails={"本地双人，黑白轮流下棋","累计得分通过四关，可选执棋颜色",
             "每方独立计时，超时判负","对弈 Egaroucid，可选执棋颜色"};
         const int WH_GETMESSAGE=3,PM_REMOVE=1,WM_NULL=0,WM_KEYDOWN=0x0100,WM_GETDLGCODE=0x0087,GA_ROOT=2;
@@ -1087,7 +1087,7 @@ namespace Othello.Basic {
             var clocks=Card(Grid(2,34,0));
             clocks.Padding=new Padding(15,4,15,4);
             clocks.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,88);
-            var timeHeading=Label("双钟计时");
+            var timeHeading=Label(GameArchive.ModeName(GameMode.Timed));
             timeHeading.Font=new Font(Font.FontFamily,14,FontStyle.Bold);
             clocks.Controls.Add(timeHeading,0,0);
             clocks.SetColumnSpan(timeHeading,2);
@@ -1422,7 +1422,7 @@ namespace Othello.Basic {
             settings.ColumnStyles[0].Width=50;
             settings.ColumnStyles[1].Width=21;
             settings.ColumnStyles[2].Width=29;
-            Combo(gameMode,new[]{"普通","闯关","计时",GameArchive.ModeName(GameMode.ExternalAi)},0);
+            Combo(gameMode,new[]{"普通","闯关",GameArchive.ModeName(GameMode.Timed),GameArchive.ModeName(GameMode.ExternalAi)},0);
             gameMode.SelectedIndexChanged+=delegate {
                 if(!selectingFromBoard) modeSelectionPending=true;
                 UpdateModeInput();
