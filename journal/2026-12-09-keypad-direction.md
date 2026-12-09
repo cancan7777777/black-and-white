@@ -11,3 +11,4 @@
 1. 原生回归通过，输入 S10、S15、S12、S7 依次验证行减一、列减一、行加一、列加一，并用 S11 确认 D3。上位机和模拟器现有 269 项检查通过。
 2. Keil 构建为 0 错误、0 警告。HEX 共 1248 条记录、19920 字节，闪存地址 0x08000000–0x08004DCF，复位向量 0x0800019D。校验并发布 `build/Othello_Reset_Welcome.hex`，SHA-256 为 `871B52CA07E2A5D0E7BD414746463009CCE3571CC2A2983D86E87CD23F85ECCF`。
 3. 旧镜像存入 `build/hex-backups/Othello-HEX-20261209-163327.zip`，已读取压缩条目复核原镜像哈希。实体板需烧录后确认四个方向。
+4. 实现提交 `64a1b48` 已推送，见 [PR #56](https://github.com/cancan7777777/black-and-white/pull/56)。Issue #6 保留现场复测任务。
