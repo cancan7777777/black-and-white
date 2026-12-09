@@ -36,7 +36,7 @@ namespace Othello.Basic {
             if(board.Status!=0||board.Turn!=2) throw new InvalidOperationException("棋盘当前不轮到白方");
             return Analyze(board,cancellation,true).Cell;
         }
-        internal PositionAnalysis Analyze(BoardState board,CancellationToken cancellation,bool forMove=false) {
+        internal PositionAnalysis Analyze(BoardState board,CancellationToken cancellation,bool forMove=false,Action onTimedRetry=null) {
             if(board.Status!=0||(board.Turn!=1&&board.Turn!=2)) throw new InvalidOperationException("棋局没有待分析的回合");
             try {
                 string reply=Run(board,cancellation,"-level "+level.ToString(CultureInfo.InvariantCulture),
@@ -44,6 +44,7 @@ namespace Othello.Basic {
                 return ReadAnalysis(board,reply,false);
             } catch(TimeoutException) {
                 cancellation.ThrowIfCancellationRequested();
+                if(onTimedRetry!=null) onTimedRetry();
                 try {
                     return ReadAnalysis(board,Run(board,cancellation,"-time 2",FallbackBudgetMs),true);
                 } catch(TimeoutException) {

@@ -641,6 +641,41 @@ namespace Othello.Basic {
                     TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak);
             }
         }
+        sealed class OddsMeter : Control {
+            WinRates rates;
+            bool playerWhite;
+            public OddsMeter() {
+                SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
+                    ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+                Name="liveOddsMeter";
+                AccessibleName="当前盘面胜率比例";
+                Dock=DockStyle.Fill;
+                Margin=new Padding(7,1,7,4);
+                BackColor=Cool;
+            }
+            public void UpdateRates(WinRates value,bool white) {
+                if(rates==value && playerWhite==white) return;
+                rates=value;
+                playerWhite=white;
+                Invalidate();
+            }
+            protected override void OnPaint(PaintEventArgs e) {
+                e.Graphics.Clear(BackColor);
+                if(rates==null || rates.Total==0) return;
+                int player=(int)(Width*(playerWhite?rates.White:rates.Black)/rates.Total);
+                int split=(int)(Width*(rates.Total-rates.Draw)/rates.Total);
+                using(var playerFill=new SolidBrush(Accent))
+                using(var aiFill=new SolidBrush(Color.FromArgb(144,87,44)))
+                using(var drawFill=new SolidBrush(Color.FromArgb(105,122,143))) {
+                    e.Graphics.FillRectangle(playerFill,0,0,player,Height);
+                    e.Graphics.FillRectangle(aiFill,player,0,split-player,Height);
+                    e.Graphics.FillRectangle(drawFill,split,0,Width-split,Height);
+                }
+            }
+        }
+        sealed class AiSearchProgress {
+            internal volatile bool Retrying;
+        }
         /// <summary>Disc count card with a piece icon; the side to move gets a highlighted border and accent bar.</summary>
         sealed class CountLabel : Label {
             readonly bool black;
@@ -725,10 +760,14 @@ namespace Othello.Basic {
         readonly Label clock=new ClockLabel();
         readonly RowStyle clockRow=new RowStyle(SizeType.Absolute,0);
         readonly Label aiOutlook=new Label(),aiRates=new Label();
-        readonly ToggleButton liveOdds=new ToggleButton { Name="liveOdds",Text="关闭实时胜率",Checked=true,
+        readonly OddsMeter oddsMeter=new OddsMeter();
+        readonly UiButton retryAi=new UiButton { Name="retryAi" };
+        readonly ColumnStyle retryAiColumn=new ColumnStyle(SizeType.Absolute,0);
+        readonly ToggleButton liveOdds=new ToggleButton { Name="liveOdds",Text="隐藏胜率",Checked=true,
             Dock=DockStyle.Fill,Margin=new Padding(3,2,3,2) };
         readonly RowStyle scoreRow=new RowStyle(SizeType.Absolute,49);
         readonly RowStyle aiOutlookRow=new RowStyle(SizeType.Absolute,0),aiRatesRow=new RowStyle(SizeType.Absolute,0);
+        readonly RowStyle oddsMeterRow=new RowStyle(SizeType.Absolute,0);
         readonly Label limitLabel=Label("时长 (s)");
         readonly TableLayoutPanel modeFields=Grid(3,19,0);
         readonly TextBox log=new TextBox();
@@ -758,6 +797,9 @@ namespace Othello.Basic {
         EgaroucidEngine legacyEngine,requestedLegacyEngine;
         BoardState modeBeforeRequest,searchPosition,submittedPosition,failedAiPosition,analyzedPosition;
         string aiFailure;
+        int submittedCell;
+        AiSearchProgress searchProgress;
+        bool timedRetryShown;
         int? blackDiscDifference;
         CancellationTokenSource searchCancellation;
         Task<PositionAnalysis> search;
@@ -902,7 +944,7 @@ namespace Othello.Basic {
             grid.Controls.Add(input,column,1);
         }
         void Build() {
-            var layout=Grid(1,66,60,44,0);
+            var layout=Grid(1,83,60,44,0);
             layout.Padding=new Padding(12);
             Controls.Add(layout);
 
@@ -910,7 +952,6 @@ namespace Othello.Basic {
             title.BackColor=Color.FromArgb(22,33,54);
             title.Padding=new Padding(54,0,16,2);
             title.Margin=new Padding(0,0,0,8);
-            title.ColumnStyles[0].Width=61;title.ColumnStyles[1].Width=39;
             title.Resize+=delegate { title.Invalidate(); };
             title.Paint+=delegate(object sender,PaintEventArgs e) {
                 var g=e.Graphics;
@@ -934,7 +975,7 @@ namespace Othello.Basic {
             title.Controls.Add(new Label { Text="智能黑白棋对弈系统",Dock=DockStyle.Fill,BackColor=Color.Transparent,
                 TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font.FontFamily,19,FontStyle.Bold),
                 ForeColor=Color.White },0,0);
-            var headerDetails=Grid(1,26,0);
+            var headerDetails=Grid(1,28,0);
             headerDetails.BackColor=Color.Transparent;
             headerDetails.Padding=new Padding(8,4,0,4);
             connection.Dock=DockStyle.Fill;
@@ -944,18 +985,18 @@ namespace Othello.Basic {
             headerDetails.Controls.Add(connection,0,0);
             var members=Grid(2,0);
             members.BackColor=Color.Transparent;
-            members.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,83);
+            members.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,96);
             var membersLabel=Label("团队姓名");
             membersLabel.BackColor=Color.Transparent;
-            membersLabel.ForeColor=Color.FromArgb(203,213,225);
-            membersLabel.Font=new Font(Font.FontFamily,11);
-            membersLabel.Margin=new Padding(0,2,4,0);
+            membersLabel.ForeColor=Color.White;
+            membersLabel.Font=new Font(Font.FontFamily,12.5f,FontStyle.Bold);
+            membersLabel.Margin=new Padding(0,0,6,0);
             projectMembers.Dock=DockStyle.Fill;
-            projectMembers.Margin=new Padding(0,3,0,0);
+            projectMembers.Margin=new Padding(0,3,0,3);
             projectMembers.BorderStyle=BorderStyle.FixedSingle;
-            projectMembers.BackColor=Color.FromArgb(248,250,252);
+            projectMembers.BackColor=Color.FromArgb(255,250,242);
             projectMembers.ForeColor=Ink;
-            projectMembers.Font=new Font(Font.FontFamily,11.5f);
+            projectMembers.Font=new Font(Font.FontFamily,14.5f,FontStyle.Bold);
             projectMembers.HandleCreated+=delegate { SendMessage(projectMembers.Handle,0x1501,IntPtr.Zero,"输入成员姓名…"); };
             projectMembers.KeyDown+=delegate(object sender,KeyEventArgs e) {
                 if(e.KeyCode==Keys.Enter) { e.SuppressKeyPress=true;SaveTeam();board.Focus(); }
@@ -1427,7 +1468,13 @@ namespace Othello.Basic {
             scores.RowStyles[0]=clockRow;
             scores.RowStyles[2]=aiOutlookRow;scores.RowStyles[3]=aiRatesRow;
             scores.Controls.Add(clock,0,0);scores.Controls.Add(scoring,0,1);
-            scores.Controls.Add(aiOutlook,0,2);scores.Controls.Add(aiRates,0,3);
+            var ratesBox=Grid(1,0,0);
+            ratesBox.BackColor=Cool;
+            ratesBox.RowStyles[1]=oddsMeterRow;
+            oddsMeter.Visible=false;
+            ratesBox.Controls.Add(aiRates,0,0);
+            ratesBox.Controls.Add(oddsMeter,0,1);
+            scores.Controls.Add(aiOutlook,0,2);scores.Controls.Add(ratesBox,0,3);
             sidebar.Controls.Add(scores,0,2);
             var settings=modeFields;
             settings.ColumnStyles[0].Width=50;
@@ -1448,7 +1495,13 @@ namespace Othello.Basic {
             sidebar.Controls.Add(settings,0,3);
             status.Dock=DockStyle.Fill;
             status.Margin=new Padding(0,2,0,2);
-            sidebar.Controls.Add(status,0,4);
+            var statusArea=Grid(2,0);
+            statusArea.ColumnStyles[1]=retryAiColumn;
+            statusArea.Controls.Add(status,0,0);
+            Button(retryAi,"重试 AI",delegate { RetryAiMove(); },"让 AI 重新计算当前已同步的棋盘",Tone.Primary);
+            retryAi.Visible=false;
+            statusArea.Controls.Add(retryAi,1,0);
+            sidebar.Controls.Add(statusArea,0,4);
 
             var coordinates=Grid(4,19,0);
             coordinates.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,52);
@@ -1522,7 +1575,7 @@ namespace Othello.Basic {
             Button(switchSide,"执白开局",delegate { Safe(SwitchPlayerSide);FocusBoard(); },"选择执棋颜色并开局，黑棋先走");
             tips.SetToolTip(liveOdds,"AI 对弈时显示或隐藏实时胜率估计");
             liveOdds.CheckedChanged+=delegate {
-                liveOdds.Text=liveOdds.Checked?"关闭实时胜率":"开启实时胜率";
+                liveOdds.Text=liveOdds.Checked?"隐藏胜率":"显示胜率";
                 Render(); TickLiveOdds();
             };
             actions.Controls.AddRange(new Control[]{startGame,pauseGame,resumeGame,restartGame,endGame,switchSide,liveOdds});
@@ -1627,6 +1680,7 @@ namespace Othello.Basic {
                 cancellation.Dispose();
             },TaskScheduler.Default);
             search=null;searchPosition=null;searchCancellation=null;
+            searchProgress=null;timedRetryShown=false;
         }
         void StopEgaroucid() {
             CancelSearch();
@@ -1637,8 +1691,16 @@ namespace Othello.Basic {
         void EgaroucidFailed(BoardState state,string reason) {
             submittedPosition=null;
             failedAiPosition=state;
-            aiFailure="EN 未落子。"+reason+" 可刷新棋盘重试。";
+            aiFailure="EN 未落子。"+reason+" 可点击「重试 AI」。";
             session.Report(aiFailure);
+        }
+        void RetryAiMove() {
+            var state=session.State;
+            if(!session.Synchronized || session.Waiting || !EgaroucidTurn(state) ||
+                !SamePosition(failedAiPosition,state)) return;
+            failedAiPosition=null;
+            aiFailure=null;
+            TickEgaroucid();
         }
         void ResolveLegacyEngine(BoardState state) {
             if(requestedLegacyEngine==null || session.Waiting) return;
@@ -1672,7 +1734,9 @@ namespace Othello.Basic {
                     searchPosition=state;
                     searchCancellation=new CancellationTokenSource();
                     var cancellation=searchCancellation.Token;
-                    search=Task.Factory.StartNew(()=>engine.Analyze(state,cancellation,engineTurn),cancellation,
+                    var progress=new AiSearchProgress();
+                    searchProgress=progress;
+                    search=Task.Factory.StartNew(()=>engine.Analyze(state,cancellation,engineTurn,()=>progress.Retrying=true),cancellation,
                         TaskCreationOptions.None,TaskScheduler.Default);
                     Render();
                 } catch(Exception error) {
@@ -1680,16 +1744,24 @@ namespace Othello.Basic {
                 }
                 return;
             }
-            if(!search.IsCompleted) return;
+            if(!search.IsCompleted) {
+                if(engineTurn && searchProgress.Retrying && !timedRetryShown) {
+                    timedRetryShown=true;
+                    Render();
+                }
+                return;
+            }
             var completed=search;
             searchCancellation.Dispose();
             search=null;searchPosition=null;searchCancellation=null;
+            searchProgress=null;timedRetryShown=false;
             try {
                 var result=completed.GetAwaiter().GetResult();
                 analyzedPosition=state;
                 blackDiscDifference=result.BlackDiscDifference;
                 if(engineTurn) {
                     if(result.UsedFallback) session.Report("EN 原等级搜索超时，本手改用限时搜索。");
+                    submittedCell=result.Cell;
                     submittedPosition=state;
                     if(state.ExternalAiTurn) session.EngineMove(result.Cell/8,result.Cell%8);
                     else session.Move(result.Cell/8,result.Cell%8);
@@ -1918,13 +1990,20 @@ namespace Othello.Basic {
                 "   AI（"+(white?"黑":"白")+"） "+odds.Percent(white?odds.Black:odds.White)+"   平局 "+odds.Percent(odds.Draw);
         }
         void RenderAiSummary(BoardState state,bool aiMode) {
-            int height=aiMode?77:49;
+            bool showRates=aiMode && liveOdds.Checked;
+            bool showMeter=showRates && session.Synchronized && state.Status==0 &&
+                SamePosition(oddsPosition,state) && odds!=null;
+            int meterHeight=showRates?13:0;
+            int height=aiMode?77+meterHeight:49;
             if(scoreRow.Height!=height) {
                 scoreRow.Height=height;
                 aiOutlookRow.Height=aiMode?21:0;
-                aiRatesRow.Height=aiMode?36:0;
+                aiRatesRow.Height=aiMode?36+meterHeight:0;
                 aiOutlook.Visible=aiRates.Visible=aiMode;
+                oddsMeterRow.Height=meterHeight;
             }
+            oddsMeter.UpdateRates(showMeter?odds:null,showMeter&&state.PlayerSide==2);
+            oddsMeter.Visible=showMeter;
             if(!aiMode) return;
             aiRates.Text=liveOdds.Checked?LiveOddsText(state):"实时胜率已关闭";
             string outlook;
@@ -2045,7 +2124,20 @@ namespace Othello.Basic {
             bool playing=synced&&state.Status==0&&!state.Standby&&(match==null||match.Phase==GamePhase.Running);
             blackCount.Active=playing&&state.Turn==1;
             whiteCount.Active=playing&&state.Turn==2;
-            string message=egaroucidTurn?(SamePosition(failedAiPosition,state)?aiFailure:"Egaroucid 正在思考…"):session.Message;
+            bool aiFailed=synced&&egaroucidTurn&&SamePosition(failedAiPosition,state);
+            retryAi.Enabled=active&&aiFailed&&!session.Waiting;
+            retryAi.Visible=retryAi.Enabled;
+            int retryWidth=retryAi.Enabled?86:0;
+            if(retryAiColumn.Width!=retryWidth) retryAiColumn.Width=retryWidth;
+            string message=session.Message;
+            if(egaroucidTurn) {
+                if(aiFailed) message="EN 未落子 · 请重试";
+                else if(SamePosition(submittedPosition,state))
+                    message="AI 已选 "+(char)('A'+submittedCell%8)+(submittedCell/8+1)+" · 等待确认";
+                else message=timedRetryShown?"AI 正在限时重试…":"Egaroucid 正在思考…";
+            }
+            string statusTip=aiFailed?aiFailure:"";
+            if(tips.GetToolTip(status)!=statusTip) tips.SetToolTip(status,statusTip);
             status.Text=archiveError==null?message:message+Environment.NewLine+"棋局保存失败："+archiveError;
             bool warn=connected&&!synced;
             status.Warning=warn;
