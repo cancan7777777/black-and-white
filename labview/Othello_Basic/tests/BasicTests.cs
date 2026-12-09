@@ -191,6 +191,18 @@ class BasicTests {
             var home=FindControl<Button>(panel,b=>b.Name=="navHome");
             var current=FindControl<Button>(panel,b=>b.Name=="navMatch");
             var replayTab=FindControl<Button>(panel,b=>b.Name=="navReplay");
+            var guideTab=FindControl<Button>(panel,b=>b.Name=="navButtonGuide");
+            guideTab.PerformClick();
+            var guide=FindControl<Control>(panel,c=>c.Name=="buttonGuidePage");
+            var guideBack=FindControl<Button>(guide,b=>b.Name=="buttonGuideBack");
+            var keypad=FindControl<TableLayoutPanel>(guide,c=>c.Name=="physicalKeypadGuide");
+            Check(guide.Visible && !board.Visible && keypad.ColumnCount==4 && keypad.RowCount==4 &&
+                keypad.Controls.Count==16 && keypad.GetControlFromPosition(3,3).Name=="keyGuideS16",
+                "the 4 by 4 hardware guide is separate and accessible before connecting");
+            Check(keypad.GetControlFromPosition(2,2).AccessibleName=="S11 确认落子" &&
+                keypad.GetControlFromPosition(1,2).AccessibleName=="S10 向上 ↑",
+                "the numbered keycaps show the mapped hardware actions");
+            guideBack.PerformClick();
             Check(panel.BackColor==System.Drawing.Color.FromArgb(238,242,247) &&
                 board.BackColor==System.Drawing.Color.FromArgb(26,36,54) &&
                 ((OthelloPanel.UiButton)home).ButtonTone==OthelloPanel.Tone.Selected,
@@ -219,6 +231,11 @@ class BasicTests {
             Check(panel.ClientRectangle.Contains(panel.RectangleToClient(finish.Parent.RectangleToScreen(finish.Bounds))),
                 "exit remains fully visible at the minimum panel size");
             Check(board.Board.Cells == InitialBoard(), "panel renders the initial game state");
+            uint guidedRevision=board.Board.Revision;
+            guideTab.PerformClick();
+            guideBack.PerformClick();
+            Check(board.Visible && board.Board.Revision==guidedRevision && move.Enabled,
+                "returning from the guide restores the current match without sending a command");
             Check(board.ShowHints && BoardView.CountLegalMoves(board.Board)==4 &&
                 BoardView.CanPlace(board.Board.Cells,19,1) && !BoardView.CanPlace(board.Board.Cells,0,1),
                 "the restored board shows hints for the four legal opening moves");

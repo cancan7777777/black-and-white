@@ -270,7 +270,7 @@ namespace Othello.Basic {
             if(Selected!=null) Selected(row,col);
         }
     }
-    public sealed class OthelloPanel : UserControl {
+    public sealed partial class OthelloPanel : UserControl {
         sealed class ClockLabel : Label {
             public ClockLabel() {
                 SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|
@@ -316,7 +316,7 @@ namespace Othello.Basic {
         [DllImport("user32.dll")]
         static extern short GetKeyState(int nVirtKey);
         internal enum Tone { Normal,Primary,Warm,WarmOutline,Danger,Selected }
-        internal enum NavigationIcon { None,Home,Board,Replay,Settings }
+        internal enum NavigationIcon { None,Home,Board,Replay,Settings,Guide }
         sealed class ModeCard : Button {
             static readonly Lazy<Bitmap> Art=new Lazy<Bitmap>(delegate {
                 using(var stream=typeof(ModeCard).Assembly.GetManifestResourceStream("Othello.ModeIllustrations")) {
@@ -510,6 +510,11 @@ namespace Othello.Basic {
                                 g.FillEllipse(fill,3,3,4,4);g.DrawEllipse(pen,3,3,4,4);
                                 g.FillEllipse(fill,10,10,4,4);g.DrawEllipse(pen,10,10,4,4);
                             }
+                            break;
+                        case NavigationIcon.Guide:
+                            g.DrawRectangle(pen,3,2,11,13);
+                            g.DrawLine(pen,6,6,11,6);
+                            g.DrawLine(pen,6,10,11,10);
                             break;
                     }
                     g.Restore(state);
@@ -969,14 +974,16 @@ namespace Othello.Basic {
             menuPage=BuildMenu();
             matchPage=BuildMatchPage();
             settingsPage=BuildSettingsPage();
+            guidePage=BuildButtonGuide();
             workspace.Controls.Add(menuPage);
             workspace.Controls.Add(matchPage);
             workspace.Controls.Add(settingsPage);
             workspace.Controls.Add(archivePage);
+            workspace.Controls.Add(guidePage);
             ShowPage(menuPage);
         }
         Control BuildNavigation() {
-            var navigation=Grid(4,0);
+            var navigation=Grid(5,0);
             navigation.Margin=new Padding(0,0,0,6);
             navHome.Navigation=NavigationIcon.Home;navMatch.Navigation=NavigationIcon.Board;
             navReplay.Navigation=NavigationIcon.Replay;navSettings.Navigation=NavigationIcon.Settings;
@@ -989,8 +996,10 @@ namespace Othello.Basic {
             });
             Button(navReplay,"回放与排行",delegate { Safe(OpenArchive); });
             Button(navSettings,"设置",delegate { Safe(OpenSettings); });
+            navGuide.Navigation=NavigationIcon.Guide;
+            Button(navGuide,"按钮说明",delegate { OpenButtonGuide(); });
             navigation.Font=new Font(Font.FontFamily,11.5f);
-            navigation.Controls.AddRange(new Control[]{navHome,navMatch,navReplay,navSettings});
+            navigation.Controls.AddRange(new Control[]{navHome,navMatch,navReplay,navSettings,navGuide});
             return navigation;
         }
         Control BuildMatchPage() {
@@ -1189,17 +1198,19 @@ namespace Othello.Basic {
             matchPage.Visible=page==matchPage;
             settingsPage.Visible=page==settingsPage;
             archivePage.Visible=page==archivePage;
+            guidePage.Visible=page==guidePage;
             page.BringToFront();
             UpdateNavigation();
         }
         void UpdateNavigation() {
-            navMatch.Enabled=navReplay.Enabled=navSettings.Enabled=active;
+            navMatch.Enabled=navReplay.Enabled=navSettings.Enabled=navGuide.Enabled=active;
             bool inMenu=currentPage==menuPage;
-            navHome.TextColor=navMatch.TextColor=navReplay.TextColor=navSettings.TextColor=inMenu?Color.Black:Color.Empty;
+            navHome.TextColor=navMatch.TextColor=navReplay.TextColor=navSettings.TextColor=navGuide.TextColor=inMenu?Color.Black:Color.Empty;
             HighlightNavigation(navHome,inMenu);
             HighlightNavigation(navMatch,currentPage==matchPage);
             HighlightNavigation(navReplay,currentPage==archivePage);
             HighlightNavigation(navSettings,currentPage==settingsPage);
+            HighlightNavigation(navGuide,currentPage==guidePage);
         }
         void EnterMode(int choice) {
             if(!active) return;
