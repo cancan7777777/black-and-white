@@ -182,6 +182,7 @@ class BasicTests {
             var undo=FindControl<Button>(panel,b=>b.Text=="悔棋");
             var members=FindControl<TextBox>(panel,input=>input.Name=="projectMembers");
             Check(members!=null && !members.ReadOnly && members.Text=="" && members.Width>=160 &&
+                members.Height>=26 && members.Font.Size>=14 && members.Font.Bold &&
                 FindControl<Label>(panel,l=>l.Text=="智能黑白棋对弈系统")!=null,
                 "header shows the project name and leaves a usable blank member field");
             members.Text="演示成员";
@@ -518,20 +519,24 @@ class BasicTests {
             Check(serial.Last.StartsWith("@SYNC5,6,") && board.Board.Revision==3,"missing engine sends no fallback move");
             string blackMoveOdds=WaitForLiveOdds(panel,board.Board,"hardware black move updates live odds without EN");
             Check(openingOdds!=blackMoveOdds,"hardware opening and D3 have distinct displayed probabilities");
+            var retry=FindControl<Button>(panel,b=>b.Name=="retryAi");
+            Check(retry!=null && retry.Visible && retry.Enabled,"AI failure exposes a retry for the same synchronized position");
 
             File.WriteAllText(EgaroucidEngine.ConfigPath,enginePath);
             FindControl<ComboBox>(panel,c=>c.Items.Contains("AI 对弈")).SelectedItem="AI 对弈";
             FindControl<NumericUpDown>(panel,n=>n.Maximum==60).Value=60;
-            refresh.PerformClick();
-            serial.Inject(ExternalState(7,model.State));
-            WaitForPanel(()=>serial.Last.StartsWith("@AI,8,3,"),"real EN returns a versioned white move after the level-60 search times out",12000);
+            retry.PerformClick();
+            Check(!retry.Visible && serial.Last.StartsWith("@SYNC5,6,"),"retry starts computation without another serial request");
+            WaitForPanel(()=>serial.Last.StartsWith("@AI,7,3,"),"real EN returns a versioned white move after the level-60 search times out",12000);
+            Check(FindControl<Label>(panel,l=>l.Text.Contains("等待确认"))!=null && !move.Enabled,
+                "a chosen AI move waits for the device to confirm before the player can move");
             Check(FindControl<TextBox>(panel,t=>t.Multiline&&t.ReadOnly).Text.Contains("本手改用限时搜索"),
                 "the timed retry is automatic and recorded in the communication log");
             string[] command=Protocol.Fields(serial.Last);
             uint before=model.State.Revision;
             model.EngineMove((int)Protocol.Number(command[3]),(int)Protocol.Number(command[4]));
             Check(model.State.Revision!=before && model.State.Turn==1,"the real device state machine accepts the EN move");
-            serial.Inject(ExternalState(8,model.State));
+            serial.Inject(ExternalState(7,model.State));
             WaitForPanel(()=>board.Board.Turn==1 && board.Board.Black==3 && board.Board.White==3 && move.Enabled,
                 "the verified reply returns control to black");
             string whiteMoveOdds=WaitForLiveOdds(panel,board.Board,"hardware-confirmed EN reply updates live odds");
@@ -615,6 +620,8 @@ class BasicTests {
                 var odds=SimulatedTransport.Estimate(opening);
                 Check(odds.Total==256 && odds.Black+odds.White+odds.Draw==odds.Total,"simulated outcomes account for every trial");
                 WaitForLiveOdds(panel,opening,"AI panel displays three simulated outcome probabilities");
+                var oddsMeter=FindControl<Control>(panel,c=>c.Name=="liveOddsMeter");
+                Check(oddsMeter!=null && oddsMeter.Visible && oddsMeter.Height>0,"the current position also has a visible odds bar");
                 move.PerformClick();
                 WaitForPanel(()=>board.Board.ExternalAiTurn && !move.Enabled,"white belongs to Egaroucid");
                 WaitForUi(160);
@@ -636,7 +643,7 @@ class BasicTests {
                 Check(SimulatedTransport.RecordedMove(opening,board.Board)==-1,"a gap of two moves has no single recorded landing");
                 WaitForLiveOdds(panel,board.Board,"the odds refresh for the new confirmed position");
                 live.Checked=false;
-                Check(live.Text=="开启实时胜率"&&FindControl<Label>(panel,l=>l.Text=="实时胜率已关闭")!=null &&
+                Check(live.Text=="显示胜率"&&!oddsMeter.Visible&&FindControl<Label>(panel,l=>l.Text=="实时胜率已关闭")!=null &&
                     FindControl<Label>(panel,l=>l.Text.StartsWith("历史胜率"))==null,
                     "switching off live odds never substitutes historical rates");
 
