@@ -19,7 +19,7 @@ if($LASTEXITCODE -ne 0){throw 'Native match tests build failed'}
 & "$build/MatchTests.exe"
 if($LASTEXITCODE -ne 0){throw 'Native match tests failed'}
 $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe'
-$hostSources=@('Protocol.cs','Transport.cs','HostSession.cs','OthelloPanel.cs','GameArchive.cs','ArchiveWindow.cs','GameAnalysisWindow.cs','EgaroucidEngine.cs','BackgroundMusic.cs','MusicScore.cs','WaveLoop.cs') | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $project ('src\'+$_))).Path }
+$hostSources=@('Protocol.cs','Transport.cs','HostSession.cs','OthelloPanel.cs','ButtonGuide.cs','GameArchive.cs','ArchiveWindow.cs','GameAnalysisWindow.cs','EgaroucidEngine.cs','BackgroundMusic.cs','MusicScore.cs','WaveLoop.cs') | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $project ('src\'+$_))).Path }
 $illustrations=Join-Path $project 'assets/mode-illustrations.png'
 & $csc /nologo /target:library /platform:x86 ("/out:"+(Join-Path $bin 'Othello.Basic.dll')) "/resource:$illustrations,Othello.ModeIllustrations" /r:System.Windows.Forms.dll /r:System.Drawing.dll @hostSources
 if($LASTEXITCODE -ne 0){throw 'LabVIEW embedded control build failed'}
