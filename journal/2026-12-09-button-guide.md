@@ -11,3 +11,9 @@
 2. 运行 `tools/build-labview.ps1`，原生测试和 272 项上位机检查通过，含未连接时打开说明、分类切换和回到对局保持修订号。检查 1000×660、1360×800 实际渲染，本机预览位于 `build/labview/button-guide-preview`。
 3. 已部署程序集和测试程序并核对哈希。新版程序集 SHA-256 为 `9711023500671A5E2A79F576712E1E3A391C684981DBDFEDBEF88739B0631041`。原件备份在 `build/labview/button-guide-backup-20261209-161130`。Main.vi 加载后状态由空闲 1 变为运行 2，结束回到 1。
 4. 实现提交 `07a47c3` 已推送，建立 [PR #55](https://github.com/cancan7777777/black-and-white/pull/55)。
+
+## 按反馈更正说明对象
+
+1. 用户澄清「按钮说明」指实体 4×4 键盘。原先的软件操作说明改成独立的键帽图，按 S1–S16 编号排列，功能逐项对照 `AppBasic_HandleKey` 和 `app_keypad.h`。
+2. 强调方向与确认键，补充 S1 对电脑引擎的要求、S4 待机切换、S5 未分配、S11 编辑时的循环动作。检查正常和展开串口参数时的 1000×660 画面及 1360×800 画面。预览位于 `build/labview/physical-keypad-preview`。
+3. 原生测试和 272 项上位机检查通过，覆盖未连接时打开独立页面、16 个按键的排列及返回棋局。部署 DLL 的 SHA-256 为 `8270BEC111419F87C45603AEC69C27C60442BA626737612482D0CBEE9D777128`。旧组件备份位于 `build/labview/physical-keypad-backup-20261209-162622`。部署后的 Main.vi 实际运行通过。

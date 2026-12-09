@@ -195,13 +195,13 @@ class BasicTests {
             guideTab.PerformClick();
             var guide=FindControl<Control>(panel,c=>c.Name=="buttonGuidePage");
             var guideBack=FindControl<Button>(guide,b=>b.Name=="buttonGuideBack");
-            Check(guide.Visible && !board.Visible &&
-                FindControl<Label>(guide,l=>l.Visible && l.Text=="串口参数")!=null,
-                "button guide is separate and can be opened before connecting");
-            FindControl<Button>(guide,b=>b.Name=="buttonGuideCategory2").PerformClick();
-            Check(FindControl<Label>(guide,l=>l.Visible && l.Text=="悔棋")!=null &&
-                FindControl<Label>(guide,l=>l.Visible && l.Text=="串口参数")==null,
-                "changing categories shows only the selected button explanations");
+            var keypad=FindControl<TableLayoutPanel>(guide,c=>c.Name=="physicalKeypadGuide");
+            Check(guide.Visible && !board.Visible && keypad.ColumnCount==4 && keypad.RowCount==4 &&
+                keypad.Controls.Count==16 && keypad.GetControlFromPosition(3,3).Name=="keyGuideS16",
+                "the 4 by 4 hardware guide is separate and accessible before connecting");
+            Check(keypad.GetControlFromPosition(2,2).AccessibleName=="S11 确认落子" &&
+                keypad.GetControlFromPosition(1,2).AccessibleName=="S10 向上 ↑",
+                "the numbered keycaps show the mapped hardware actions");
             guideBack.PerformClick();
             Check(panel.BackColor==System.Drawing.Color.FromArgb(238,242,247) &&
                 board.BackColor==System.Drawing.Color.FromArgb(26,36,54) &&
