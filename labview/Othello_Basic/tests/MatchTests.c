@@ -145,17 +145,17 @@ static void exercise_standby(void)
     send_command("@PLAY,3,2,2,3");
     check(strstr(latest_frame,",STANDBY,")!=NULL,"a serial move cannot leave standby");
     AppBasic_HandleKey(app_keypad_button(3u));
-    AppBasic_HandleKey(app_keypad_button(14u));
+    AppBasic_HandleKey(app_keypad_button(9u));
     AppBasic_GetSnapshot(&snapshot);
     check(!snapshot.standby && snapshot.game.black == 2u && snapshot.game.white == 2u &&
         snapshot.cursor_row == 1u && snapshot.cursor_col == 3u,"S4 opens the game and S10 moves up");
-    AppBasic_HandleKey(app_keypad_button(11u));
+    AppBasic_HandleKey(app_keypad_button(14u));
     AppBasic_GetSnapshot(&snapshot);
     check(snapshot.cursor_row == 1u && snapshot.cursor_col == 2u,"S15 moves left");
-    AppBasic_HandleKey(app_keypad_button(6u));
+    AppBasic_HandleKey(app_keypad_button(11u));
     AppBasic_GetSnapshot(&snapshot);
     check(snapshot.cursor_row == 2u && snapshot.cursor_col == 2u,"S12 moves down");
-    AppBasic_HandleKey(app_keypad_button(9u));
+    AppBasic_HandleKey(app_keypad_button(6u));
     AppBasic_GetSnapshot(&snapshot);
     check(snapshot.cursor_row == 2u && snapshot.cursor_col == 3u,"S7 moves right");
     AppBasic_HandleKey(app_keypad_button(10u));
