@@ -828,7 +828,7 @@ namespace Othello.Basic {
             music.StateChanged+=MusicStateChanged;
             serialSession.Dispatch=delegate(Action action) { if(!IsDisposed && IsHandleCreated) BeginInvoke(action); };
             serialSession.Changed+=RenderSerial;
-            timer.Interval=100;timer.Tick+=delegate { session.Tick(); StartQueuedSerialMode(); TickEgaroucid(); TickLiveOdds(); };
+            timer.Interval=100;timer.Tick+=delegate { session.Tick(); StartQueuedSerialMode(); TickEgaroucid(); TickLiveOdds(); TickChallengeDemo(); };
             Render();
         }
         void LoadTeam() {
@@ -1292,7 +1292,7 @@ namespace Othello.Basic {
                     throw;
                 }
                 var observed=next.Session;
-                observed.Changed+=delegate { if(session==observed) Render(); };
+                observed.Changed+=delegate { if(session==observed) { Render();ScheduleChallengeDemoTick(); } };
                 offlineGames[choice]=next;
                 offlineRecorders[choice]=archive.NewRecorder();
             }
@@ -1303,6 +1303,7 @@ namespace Othello.Basic {
                 previous.Device.SetActive(false);
             }
             next.Device.SetActive(true);
+            CancelChallengeDemo(null);
             StopEgaroucid();
             oddsPosition=oddsPending=null;
             board.LastMove=-1;
@@ -1512,7 +1513,7 @@ namespace Othello.Basic {
             row.ValueChanged+=delegate { board.Row=(int)row.Value-1;board.Invalidate();UpdateBoardHint(); };
             col.ValueChanged+=delegate { board.Column=(int)col.Value-1;board.Invalidate();UpdateBoardHint(); };
             board.Selected+=delegate(int r,int c) { row.Value=r+1;col.Value=c+1; };
-            Button(move,"确认落子",delegate { Safe(delegate { session.Move((int)row.Value-1,(int)col.Value-1); });FocusBoard(); },
+            Button(move,"确认落子",delegate { CancelChallengeDemo(null);Safe(delegate { session.Move((int)row.Value-1,(int)col.Value-1); });FocusBoard(); },
                 "在选中格落子（Enter，或直接双击棋盘格）",Tone.Primary);
             Button(undo,"悔棋",delegate { Command(GameControl.Undo);FocusBoard(); },"撤销上一步；人机对局撤销一组应手（Ctrl+Z）");
             move.Font=new Font(Font.FontFamily,12.5f,FontStyle.Bold);
@@ -1564,9 +1565,13 @@ namespace Othello.Basic {
                 boardHint.Text="已选 "+square+"   ·   方向键移动   Enter 确认   Ctrl+Z 悔棋";
         }
         Control BuildGameControls() {
-            var actions=Card(Grid(1,46,46,46,46,46,46,48,0));
+            var actions=Card(Grid(1,44,44,44,44,44,44,0,44,44,0));
+            actions.RowStyles[5]=switchSideRow;
+            actions.RowStyles[6]=liveOddsRow;
+            actions.RowStyles[7]=demoWinRow;
+            actions.RowStyles[8]=demoOverRow;
             actions.Margin=new Padding(0,0,7,0);
-            actions.Padding=new Padding(3,6,3,4);
+            actions.Padding=new Padding(3,5,3,4);
             Button(startGame,"开始",delegate { Command(GameControl.Start);FocusBoard(); },"上一局结束后开始新一局",Tone.Primary);
             Button(pauseGame,"暂停",delegate { Command(GameControl.Pause); },"暂停对局并冻结计时");
             Button(resumeGame,"继续",delegate { Command(GameControl.Resume);FocusBoard(); },"从暂停处继续对局",Tone.Primary);
@@ -1578,7 +1583,19 @@ namespace Othello.Basic {
                 liveOdds.Text=liveOdds.Checked?"隐藏胜率":"显示胜率";
                 Render(); TickLiveOdds();
             };
-            actions.Controls.AddRange(new Control[]{startGame,pauseGame,resumeGame,restartGame,endGame,switchSide,liveOdds});
+            Button(demoWin,"演示 WIN",delegate { ToggleChallengeDemo(ChallengeDemoKind.Win); },
+                "自动进行 4 关纯合法闯关对局，累计恰好 188 分以驱动下位机显示 WIN");
+            Button(demoOver,"演示 OVER",delegate { ToggleChallengeDemo(ChallengeDemoKind.Over); },
+                "自动进行 2 关纯合法连败对局，以驱动下位机显示 OVER");
+            actions.Controls.Add(startGame,0,0);
+            actions.Controls.Add(pauseGame,0,1);
+            actions.Controls.Add(resumeGame,0,2);
+            actions.Controls.Add(restartGame,0,3);
+            actions.Controls.Add(endGame,0,4);
+            actions.Controls.Add(switchSide,0,5);
+            actions.Controls.Add(liveOdds,0,6);
+            actions.Controls.Add(demoWin,0,7);
+            actions.Controls.Add(demoOver,0,8);
             actions.Font=new Font(Font.FontFamily,11.5f);
             return actions;
         }
@@ -1615,6 +1632,7 @@ namespace Othello.Basic {
             }
         }
         void ApplyMode() {
+            CancelChallengeDemo(null);
             int choice=gameMode.SelectedIndex;
             if(mode.SelectedIndex==0) {
                 if(choice==EgaroucidModeIndex) new EgaroucidEngine(ReadEgaroucidPath(),(int)limit.Value);
@@ -1623,6 +1641,7 @@ namespace Othello.Basic {
             else ApplySerialMode(choice);
         }
         void SwitchPlayerSide() {
+            CancelChallengeDemo(null);
             var state=session.State;
             if(!switchSide.Enabled || state==null) return;
             int side=3-state.PlayerSide;
@@ -1779,6 +1798,7 @@ namespace Othello.Basic {
             }
         }
         void Command(GameControl command) {
+            CancelChallengeDemo(null);
             Safe(delegate {
                 if(offlineMode>=0 && (command==GameControl.Start || command==GameControl.Restart) &&
                     session.State.Match.ActiveMode!=BoardMode(offlineMode)) {
@@ -1907,6 +1927,7 @@ namespace Othello.Basic {
         }
         void Disconnect() { Safe(CloseConnections); }
         void CloseConnections() {
+            CancelChallengeDemo(null);
             connectionAttempt++;
             connecting=false;
             queuedSerialMode=null;
@@ -1923,7 +1944,7 @@ namespace Othello.Basic {
             }
             serialSession.Disconnect();
         }
-        void RenderSerial() { if(session==serialSession) Render(); }
+        void RenderSerial() { if(session==serialSession) { Render();ScheduleChallengeDemoTick(); } }
         void RefreshPorts() {
             string current=ports.Text;
             string[] available=SerialPort.GetPortNames();
@@ -2077,18 +2098,23 @@ namespace Othello.Basic {
             foreach(Label caption in serialLabels) caption.ForeColor=serialCaptionColor;
             connect.Enabled=active&&!connected&&!connecting;disconnect.Enabled=active&&(connected||connecting);refresh.Enabled=active&&connected&&!session.Waiting;
             bool egaroucidTurn=EgaroucidTurn(state);
-            move.Enabled=active&&synced&&!session.Waiting&&!legacyTimed&&state.Status==0&&!state.ComputerTurn&&!egaroucidTurn&&
+            move.Enabled=active&&synced&&!session.Waiting&&!legacyTimed&&!ChallengeDemoActive&&state.Status==0&&!state.ComputerTurn&&!egaroucidTurn&&
                 (match==null||match.Phase==GamePhase.Running);
             finish.Enabled=active;
             foreach(var entry in modeEntries) entry.Enabled=active;
             if(navReplay.Enabled!=active) UpdateNavigation();
             liveOdds.Enabled=active&&aiMode;
             liveOdds.Visible=pageMode==EgaroucidModeIndex||aiMode;
+            int oddsHeight=liveOdds.Visible?46:0;
+            if(liveOddsRow.Height!=oddsHeight) liveOddsRow.Height=oddsHeight;
             bool ready=active&&synced&&!session.Waiting&&match!=null&&!state.Standby;
             bool sideMode=match!=null&&(match.Mode==GameMode.Challenge||match.Mode==GameMode.ExternalAi);
             bool playerWhite=state!=null&&state.PlayerSide==2;
             switchSide.Visible=sideMode||pageMode==1||pageMode==EgaroucidModeIndex;
-            switchSide.Enabled=ready&&sideMode&&match.HasPlayerSide;
+            int sideHeight=switchSide.Visible?44:0;
+            if(switchSideRow.Height!=sideHeight) switchSideRow.Height=sideHeight;
+            switchSide.Enabled=ready&&sideMode&&match.HasPlayerSide&&!ChallengeDemoActive;
+            UpdateChallengeDemoControls(ready,legacyTimed,pageMode!=EgaroucidModeIndex&&!aiMode);
             string sideText=sideMode&&!match.HasPlayerSide?"执白需更新固件":playerWhite?"执黑开局":"执白开局";
             if(switchSide.Text!=sideText) switchSide.Text=sideText;
             startGame.Enabled=ready&&!legacyTimed&&match.Phase==GamePhase.Finished;
@@ -2129,7 +2155,7 @@ namespace Othello.Basic {
             retryAi.Visible=retryAi.Enabled;
             int retryWidth=retryAi.Enabled?86:0;
             if(retryAiColumn.Width!=retryWidth) retryAiColumn.Width=retryWidth;
-            string message=session.Message;
+            string message=ChallengeDemoActive?ChallengeDemoStatus():session.Message;
             if(egaroucidTurn) {
                 if(aiFailed) message="EN 未落子 · 请重试";
                 else if(SamePosition(submittedPosition,state))

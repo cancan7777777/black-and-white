@@ -818,6 +818,64 @@ class BasicTests {
         }
     }
 
+    static void CheckChallengeDemo() {
+        string folder=Path.Combine(Path.GetTempPath(),"Othello-Demo-"+Guid.NewGuid().ToString("N"));
+        var store=new GameArchive(folder);
+        try {
+            using(var panel=new OthelloPanel(store)) {
+                panel.CreateControl();
+                panel.Size=panel.MinimumSize;
+                panel.Start();
+                FindControl<Button>(panel,b=>b.Name=="enterMode1").PerformClick();
+                var board=FindControl<BoardView>(panel,c=>true);
+                var move=FindControl<Button>(panel,b=>b.Text=="确认落子");
+                var demoWin=FindControl<Button>(panel,b=>b.Name=="demoChallengeWin");
+                var demoOver=FindControl<Button>(panel,b=>b.Name=="demoChallengeOver");
+                WaitForPanel(()=>board.Board!=null && move.Enabled && demoWin.Enabled && demoOver.Enabled,
+                    "challenge mode exposes enabled WIN and OVER demo actions");
+                Check(panel.ClientRectangle.Contains(panel.RectangleToClient(demoOver.Parent.RectangleToScreen(demoOver.Bounds))) &&
+                    demoWin.Height>=40 && demoOver.Height>=40,
+                    "demo buttons remain large and fully visible at the minimum panel size");
+
+                // 1. Auto-play pure-legal 2-stage OVER (21 moves).
+                demoOver.PerformClick();
+                WaitForPanel(()=>demoOver.Text=="停止演示","OVER demo updates its button into a stop toggle");
+                WaitForPanel(()=>board.Board.Match!=null && board.Board.Match.Phase==GamePhase.Finished &&
+                    board.Board.Match.Result==GameResult.Over,
+                    "OVER demo completes two pure-legal losses and reaches OVER",25000);
+                Check(board.Board.Match.Losses==2 && !board.Board.Match.Edited && demoOver.Text=="演示 OVER" &&
+                    FindControl<Label>(panel,l=>l.Text=="OVER · 两连败，闯关已退出")!=null,
+                    "OVER demo finishes unedited with two losses and restores button labels");
+
+                // 2. Immediately click WIN demo from the finished OVER state -> exact 188.0 across 4 legal stages.
+                demoWin.PerformClick();
+                WaitForPanel(()=>demoWin.Text=="停止演示","WIN demo starts directly from a settled challenge result");
+                WaitForPanel(()=>board.Board.Match!=null && board.Board.Match.Phase==GamePhase.Finished &&
+                    board.Board.Match.Result==GameResult.Win,
+                    "WIN demo completes four pure-legal stages and reaches WIN",45000);
+                Check(board.Board.Match.Stage==4 && board.Board.Match.TotalScore==188m && !board.Board.Match.Edited &&
+                    demoWin.Text=="演示 WIN" && FindControl<Label>(panel,l=>l.Text=="WIN · 已达 188 分，闯关已退出")!=null,
+                    "WIN demo finishes unedited at exactly 188 points");
+
+                // 3. Cancel mid-run restores manual control cleanly.
+                demoOver.PerformClick();
+                WaitForPanel(()=>demoOver.Text=="停止演示" && board.Board.Match.Phase==GamePhase.Running &&
+                    board.Board.Black+board.Board.White>4,"restarted OVER demo begins playing moves",5000);
+                demoOver.PerformClick();
+                WaitForPanel(()=>demoOver.Text=="演示 OVER","clicking the active demo button cancels the run");
+                uint stoppedRev=board.Board.Revision;
+                WaitForUi(450);
+                Check(board.Board.Revision<=stoppedRev+1,"cancelled demo stops submitting further player moves");
+
+                int unreadable;
+                var saved=store.Load(out unreadable);
+                Check(unreadable==0 && saved.Count>=6 && saved.TrueForAll(g=>!g.Edited),
+                    "completed demo stages archive cleanly as unedited legal records");
+                panel.Shutdown();
+            }
+        } finally { if(Directory.Exists(folder)) Directory.Delete(folder,true); }
+    }
+
     static void CheckWhiteChallengePanel() {
         string folder=Path.Combine(Path.GetTempPath(),"Othello-White-Challenge-"+Guid.NewGuid().ToString("N"));
         using(var panel=new OthelloPanel(new GameArchive(folder))) {
@@ -1413,6 +1471,7 @@ class BasicTests {
             }
             CheckMusic();
             CheckPanel();
+            CheckChallengeDemo();
             CheckWhiteChallengePanel();
             CheckSerialPlayerSide();
             CheckKeyboardShortcuts();
