@@ -691,13 +691,13 @@ namespace Othello.Basic {
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 var rect=new RectangleF(.5f,.5f,Math.Max(1,ClientSize.Width-1.5f),Math.Max(1,ClientSize.Height-1.5f));
                 Color border=active?Accent:black?Color.FromArgb(223,211,192):Color.FromArgb(199,218,242);
-                using(GraphicsPath path=BoardView.Rounded(rect,5))
+                using(GraphicsPath path=BoardView.Rounded(rect,7))
                 using(Brush back=new SolidBrush(BackColor))
                 using(Pen edge=new Pen(border,active?1.5f:1f)) {
                     g.FillPath(back,path);g.DrawPath(edge,path);
                 }
                 Size text=TextRenderer.MeasureText(g,Text,Font,Size.Empty,TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
-                float disc=Math.Min(17,ClientSize.Height-14);
+                float disc=Math.Min(18,ClientSize.Height-14);
                 float left=(ClientSize.Width-(disc+8+text.Width))/2f;
                 int shift=active?1:0;
                 var circle=new RectangleF(left,(ClientSize.Height-disc)/2f-shift,disc,disc);
@@ -708,7 +708,47 @@ namespace Othello.Basic {
                 var textRect=new Rectangle((int)(left+disc+8),0,Math.Max(0,ClientSize.Width-(int)(left+disc+8)-4),ClientSize.Height-shift*2);
                 TextRenderer.DrawText(g,Text,Font,textRect,ForeColor,
                     TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine);
-                if(active) using(Brush bar=new SolidBrush(Accent)) g.FillRectangle(bar,4,ClientSize.Height-4,Math.Max(0,ClientSize.Width-8),3);
+                if(active) using(Brush bar=new SolidBrush(Accent)) g.FillRectangle(bar,6,ClientSize.Height-4,Math.Max(0,ClientSize.Width-12),3);
+            }
+        }
+        sealed class SectionBox : TableLayoutPanel {
+            readonly Color fill,border;
+            public SectionBox(Color fill,Color border,int columns,params int[] heights) {
+                this.fill=fill;this.border=border;
+                DoubleBuffered=true;
+                Dock=DockStyle.Fill;Margin=Padding.Empty;BackColor=fill;
+                ColumnCount=columns;RowCount=heights.Length;
+                for(int c=0;c<columns;c++) ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/columns));
+                foreach(int height in heights)
+                    RowStyles.Add(height>0?new RowStyle(SizeType.Absolute,height):new RowStyle(SizeType.Percent,100));
+            }
+            protected override void OnPaintBackground(PaintEventArgs e) {
+                var g=e.Graphics;
+                g.Clear(Parent!=null?Parent.BackColor:Color.White);
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                var rect=new RectangleF(.5f,.5f,Math.Max(1,Width-1.5f),Math.Max(1,Height-1.5f));
+                using(GraphicsPath path=BoardView.Rounded(rect,8))
+                using(Brush back=new SolidBrush(fill))
+                using(Pen edge=new Pen(border,1)) {
+                    g.FillPath(back,path);
+                    g.DrawPath(edge,path);
+                }
+            }
+        }
+        sealed class Hairline : Control {
+            readonly bool bottomAligned;
+            public Hairline(bool bottomAligned=false) {
+                this.bottomAligned=bottomAligned;
+                SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
+                    ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+                Dock=DockStyle.Fill;Margin=Padding.Empty;TabStop=false;
+            }
+            protected override void OnPaint(PaintEventArgs e) {
+                e.Graphics.Clear(Parent!=null?Parent.BackColor:Color.White);
+                if(Height<8) return;
+                int y=bottomAligned?Math.Max(3,Height-10):Height/2;
+                using(Pen line=new Pen(Color.FromArgb(226,232,240),1))
+                    e.Graphics.DrawLine(line,2,y,Math.Max(2,Width-3),y);
             }
         }
         static readonly Color Ink=Color.FromArgb(15,23,42),Muted=Color.FromArgb(71,85,105);
@@ -755,7 +795,6 @@ namespace Othello.Basic {
         readonly Label turn=new Label();
         readonly StatusBadge connection=new StatusBadge();
         readonly CountLabel blackCount=new CountLabel(true),whiteCount=new CountLabel(false);
-        readonly Label logTitle=Label("通信日志");
         readonly Label scoring=new Label();
         readonly Label clock=new ClockLabel();
         readonly RowStyle clockRow=new RowStyle(SizeType.Absolute,0);
@@ -765,12 +804,11 @@ namespace Othello.Basic {
         readonly ColumnStyle retryAiColumn=new ColumnStyle(SizeType.Absolute,0);
         readonly ToggleButton liveOdds=new ToggleButton { Name="liveOdds",Text="隐藏胜率",Checked=true,
             Dock=DockStyle.Fill,Margin=new Padding(3,2,3,2) };
-        readonly RowStyle scoreRow=new RowStyle(SizeType.Absolute,49);
+        readonly RowStyle scoreRow=new RowStyle(SizeType.Absolute,56);
         readonly RowStyle aiOutlookRow=new RowStyle(SizeType.Absolute,0),aiRatesRow=new RowStyle(SizeType.Absolute,0);
         readonly RowStyle oddsMeterRow=new RowStyle(SizeType.Absolute,0);
         readonly Label limitLabel=Label("时长 (s)");
-        readonly TableLayoutPanel modeFields=Grid(3,19,0);
-        readonly TextBox log=new TextBox();
+        readonly TableLayoutPanel modeFields=Grid(3,18,30);
         readonly TextBox projectMembers=new TextBox { Name="projectMembers",AccessibleName="团队姓名",MaxLength=120,ImeMode=ImeMode.NoControl };
         static readonly string UserFolder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Othello.Basic");
         readonly string teamFile;
@@ -807,6 +845,7 @@ namespace Othello.Basic {
         BoardState oddsPending,oddsPosition;
         WinRates odds;
         public bool Stopped { get { return stopped; } }
+        internal string SessionLog { get { return session.LogText; } }
         public OthelloPanel() : this(new GameArchive(Path.Combine(UserFolder,"Games")),null,
             new BackgroundMusic(UserFolder),Path.Combine(UserFolder,"Team.txt")) { }
         internal OthelloPanel(GameArchive archive,Func<SerialSettings,ITransport> serialFactory=null) :
@@ -1047,7 +1086,7 @@ namespace Othello.Basic {
             var page=Grid(3,0);
             page.Name="matchPage";
             page.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,128);
-            page.ColumnStyles[2]=new ColumnStyle(SizeType.Absolute,338);
+            page.ColumnStyles[2]=new ColumnStyle(SizeType.Absolute,356);
             page.Controls.Add(BuildGameControls(),0,0);
             var boardArea=Grid(1,38,0,30);
             boardArea.Margin=new Padding(0,0,8,0);
@@ -1431,41 +1470,47 @@ namespace Othello.Basic {
             grid.Controls.Add(input,column+1,0);
         }
         Control BuildSidebar() {
-            var sidebar=Card(Grid(1,32,32,49,46,31,49,39,19,0,44));
+            var sidebar=Card(Grid(1,30,36,56,28,0,48,0,80,0,42,0,42));
             sidebar.RowStyles[2]=scoreRow;
-            sidebar.Padding=new Padding(12,5,12,4);
+            sidebar.RowStyles[4]=new RowStyle(SizeType.Percent,18);
+            sidebar.RowStyles[6]=new RowStyle(SizeType.Percent,16);
+            sidebar.RowStyles[8]=new RowStyle(SizeType.Percent,16);
+            sidebar.RowStyles[10]=new RowStyle(SizeType.Percent,50);
+            sidebar.Padding=new Padding(14,5,14,5);
+
             turn.Dock=DockStyle.Fill;
             turn.TextAlign=ContentAlignment.MiddleLeft;
-            turn.Font=new Font(Font.FontFamily,15,FontStyle.Bold);
+            turn.Font=new Font(Font.FontFamily,16.5f,FontStyle.Bold);
             sidebar.Controls.Add(turn,0,0);
+
             var pieces=Grid(2,0);
             blackCount.BackColor=Warm;whiteCount.BackColor=Cool;
             blackCount.Dock=whiteCount.Dock=DockStyle.Fill;
-            blackCount.Margin=new Padding(0,0,3,2);whiteCount.Margin=new Padding(3,0,0,2);
+            blackCount.Margin=new Padding(0,0,4,0);whiteCount.Margin=new Padding(4,0,0,0);
             blackCount.TextAlign=whiteCount.TextAlign=ContentAlignment.MiddleCenter;
-            blackCount.Font=whiteCount.Font=new Font(Font,FontStyle.Bold);
+            blackCount.Font=whiteCount.Font=new Font(Font.FontFamily,12.5f,FontStyle.Bold);
             pieces.Controls.Add(blackCount,0,0);pieces.Controls.Add(whiteCount,1,0);
             sidebar.Controls.Add(pieces,0,1);
+
             scoring.Dock=DockStyle.Fill;
             scoring.Margin=Padding.Empty;
-            scoring.BackColor=Tint;scoring.Padding=new Padding(7,2,6,2);
+            scoring.BackColor=Tint;scoring.ForeColor=Ink;
+            scoring.Font=new Font(Font.FontFamily,10.5f);
+            scoring.Padding=new Padding(6,1,6,1);
             scoring.TextAlign=ContentAlignment.MiddleLeft;
             clock.Dock=DockStyle.Fill;clock.BackColor=Tint;clock.ForeColor=Ink;
-            clock.Font=new Font(Font,FontStyle.Bold);
-            clock.Padding=new Padding(7,0,6,0);clock.TextAlign=ContentAlignment.MiddleLeft;
+            clock.Font=new Font(Font.FontFamily,11.5f,FontStyle.Bold);
+            clock.Padding=new Padding(6,0,6,0);clock.TextAlign=ContentAlignment.MiddleLeft;
             aiOutlook.Dock=aiRates.Dock=DockStyle.Fill;
-            aiOutlook.Padding=aiRates.Padding=new Padding(7,0,6,0);
+            aiOutlook.Padding=aiRates.Padding=new Padding(6,0,6,0);
             aiOutlook.Margin=aiRates.Margin=Padding.Empty;
             aiOutlook.TextAlign=aiRates.TextAlign=ContentAlignment.MiddleLeft;
-            aiOutlook.BackColor=Tint;aiRates.BackColor=Cool;
+            aiOutlook.BackColor=Tint;aiOutlook.ForeColor=Ink;aiOutlook.Font=new Font(Font.FontFamily,10f);
+            aiRates.BackColor=Cool;aiRates.ForeColor=Ink;aiRates.Font=new Font(Font.FontFamily,9.75f);
             aiOutlook.AutoEllipsis=aiRates.AutoEllipsis=true;
             aiOutlook.Visible=aiRates.Visible=false;
-            var scores=Grid(1,0,0,0,0);
-            scores.BackColor=Tint;scores.Padding=new Padding(1);scores.Margin=new Padding(0,2,0,2);
-            scores.Paint+=delegate(object sender,PaintEventArgs e) {
-                using(Pen edge=new Pen(CardEdge))
-                    e.Graphics.DrawRectangle(edge,0,0,scores.Width-1,scores.Height-1);
-            };
+            var scores=new SectionBox(Tint,CardEdge,1,0,0,0,0);
+            scores.Padding=new Padding(4,3,4,3);scores.Margin=new Padding(0,2,0,2);
             scores.RowStyles[0]=clockRow;
             scores.RowStyles[2]=aiOutlookRow;scores.RowStyles[3]=aiRatesRow;
             scores.Controls.Add(clock,0,0);scores.Controls.Add(scoring,0,1);
@@ -1477,62 +1522,102 @@ namespace Othello.Basic {
             ratesBox.Controls.Add(oddsMeter,0,1);
             scores.Controls.Add(aiOutlook,0,2);scores.Controls.Add(ratesBox,0,3);
             sidebar.Controls.Add(scores,0,2);
+
+            status.Dock=DockStyle.Fill;
+            status.Font=new Font(Font.FontFamily,10.5f);
+            status.Margin=new Padding(0,1,0,1);
+            var statusArea=Grid(2,0);
+            statusArea.ColumnStyles[1]=retryAiColumn;
+            statusArea.Controls.Add(status,0,0);
+            Button(retryAi,"重试 AI",delegate { RetryAiMove(); },"让 AI 重新计算当前已同步的棋盘",Tone.Primary);
+            retryAi.Font=new Font(Font.FontFamily,10.5f,FontStyle.Bold);
+            retryAi.Visible=false;
+            statusArea.Controls.Add(retryAi,1,0);
+            sidebar.Controls.Add(statusArea,0,3);
+
+            sidebar.Controls.Add(new Hairline(),0,4);
+
             var settings=modeFields;
-            settings.ColumnStyles[0].Width=50;
+            settings.ColumnStyles[0].Width=48;
             settings.ColumnStyles[1].Width=21;
-            settings.ColumnStyles[2].Width=29;
+            settings.ColumnStyles[2].Width=31;
             Combo(gameMode,new[]{"普通","闯关",GameArchive.ModeName(GameMode.Timed),GameArchive.ModeName(GameMode.ExternalAi)},0);
+            gameMode.Font=new Font(Font.FontFamily,11f);
+            limit.Font=new Font(Font.FontFamily,11f);
             gameMode.SelectedIndexChanged+=delegate {
                 if(!selectingFromBoard) modeSelectionPending=true;
                 UpdateModeInput();
                 if(!selectingFromBoard) Render();
             };
-            AddField(settings,0,"新局模式",gameMode);
+            var modeCaption=Label("新局模式");
+            modeCaption.Font=limitLabel.Font=new Font(Font.FontFamily,10f,FontStyle.Bold);
+            AddField(settings,0,modeCaption,gameMode);
+            modeCaption.Margin=new Padding(0,0,4,0);
+            gameMode.Margin=new Padding(0,1,4,1);
             AddField(settings,1,limitLabel,limit);
             Button(applyMode,"开新局",delegate { Safe(ApplyMode);FocusBoard(); },"按选定模式和参数开始或进入该模式");
+            applyMode.Font=new Font(Font.FontFamily,12f,FontStyle.Bold);
+            applyMode.Margin=new Padding(4,2,0,1);
             settings.Controls.Add(applyMode,2,0);
             settings.SetRowSpan(applyMode,2);
             UpdateModeInput();
-            sidebar.Controls.Add(settings,0,3);
-            status.Dock=DockStyle.Fill;
-            status.Margin=new Padding(0,2,0,2);
-            var statusArea=Grid(2,0);
-            statusArea.ColumnStyles[1]=retryAiColumn;
-            statusArea.Controls.Add(status,0,0);
-            Button(retryAi,"重试 AI",delegate { RetryAiMove(); },"让 AI 重新计算当前已同步的棋盘",Tone.Primary);
-            retryAi.Visible=false;
-            statusArea.Controls.Add(retryAi,1,0);
-            sidebar.Controls.Add(statusArea,0,4);
+            sidebar.Controls.Add(settings,0,5);
 
-            var coordinates=Grid(4,19,0);
-            coordinates.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,52);
-            coordinates.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,52);
-            coordinates.ColumnStyles[3]=new ColumnStyle(SizeType.Absolute,74);
+            var moveCard=new SectionBox(Color.FromArgb(245,249,255),Color.FromArgb(207,222,242),1,28,45);
+            moveCard.Padding=new Padding(8,3,8,4);
+            var coords=Grid(5,0);
+            coords.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,30);
+            coords.ColumnStyles[1]=new ColumnStyle(SizeType.Percent,50);
+            coords.ColumnStyles[2]=new ColumnStyle(SizeType.Absolute,14);
+            coords.ColumnStyles[3]=new ColumnStyle(SizeType.Absolute,58);
+            coords.ColumnStyles[4]=new ColumnStyle(SizeType.Percent,50);
+            var rowCaption=Label("行");
+            rowCaption.Font=colLabel.Font=new Font(Font.FontFamily,11f,FontStyle.Bold);
+            rowCaption.Margin=colLabel.Margin=new Padding(2,0,2,0);
             row.Minimum=col.Minimum=1;row.Maximum=col.Maximum=8;row.Value=3;col.Value=4;
-            AddField(coordinates,0,"行",row);AddField(coordinates,1,colLabel,col);
+            row.Font=col.Font=new Font(Font.FontFamily,11.5f,FontStyle.Bold);
+            row.TextAlign=col.TextAlign=HorizontalAlignment.Center;
+            row.Anchor=col.Anchor=AnchorStyles.Left|AnchorStyles.Right;
+            row.Margin=col.Margin=new Padding(2,0,2,0);
             row.ValueChanged+=delegate { board.Row=(int)row.Value-1;board.Invalidate();UpdateBoardHint(); };
             col.ValueChanged+=delegate { board.Column=(int)col.Value-1;board.Invalidate();UpdateBoardHint(); };
             board.Selected+=delegate(int r,int c) { row.Value=r+1;col.Value=c+1; };
+            coords.Controls.Add(rowCaption,0,0);coords.Controls.Add(row,1,0);
+            coords.Controls.Add(colLabel,3,0);coords.Controls.Add(col,4,0);
+            var moveButtons=Grid(2,0);
+            moveButtons.ColumnStyles[0]=new ColumnStyle(SizeType.Percent,63);
+            moveButtons.ColumnStyles[1]=new ColumnStyle(SizeType.Percent,37);
             Button(move,"确认落子",delegate { CancelChallengeDemo(null);Safe(delegate { session.Move((int)row.Value-1,(int)col.Value-1); });FocusBoard(); },
                 "在选中格落子（Enter，或直接双击棋盘格）",Tone.Primary);
             Button(undo,"悔棋",delegate { Command(GameControl.Undo);FocusBoard(); },"撤销上一步；人机对局撤销一组应手（Ctrl+Z）");
-            move.Font=new Font(Font.FontFamily,12.5f,FontStyle.Bold);
-            undo.Font=new Font(Font.FontFamily,11.5f);
-            coordinates.Controls.Add(move,2,0);coordinates.SetRowSpan(move,2);
-            coordinates.Controls.Add(undo,3,0);coordinates.SetRowSpan(undo,2);
-            sidebar.Controls.Add(coordinates,0,5);
+            move.Font=new Font(Font.FontFamily,13.5f,FontStyle.Bold);
+            move.Margin=new Padding(0,3,5,0);
+            undo.Font=new Font(Font.FontFamily,12.5f,FontStyle.Bold);
+            undo.Margin=new Padding(5,3,0,0);
+            moveButtons.Controls.Add(move,0,0);moveButtons.Controls.Add(undo,1,0);
+            moveCard.Controls.Add(coords,0,0);moveCard.Controls.Add(moveButtons,0,1);
+            sidebar.Controls.Add(moveCard,0,7);
 
-            var editTools=Grid(3,0);
-            editTools.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,100);
-            editTools.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,74);
+            var editTools=new SectionBox(Tint,CardEdge,3,0);
+            editTools.Padding=new Padding(6,3,6,3);
+            editTools.ColumnStyles[0]=new ColumnStyle(SizeType.Absolute,104);
+            editTools.ColumnStyles[1]=new ColumnStyle(SizeType.Absolute,80);
             Button(toggleEdit,"开启编辑",delegate { Command(GameControl.Edit);FocusBoard(); },"进入或退出棋盘编辑；编辑期间双方计时冻结");
+            toggleEdit.Font=new Font(Font.FontFamily,11f,FontStyle.Bold);
+            toggleEdit.Margin=new Padding(0,0,4,0);
             Combo(piece,new[]{"空格","黑棋","白棋"},1);
-            piece.Dock=DockStyle.Fill;piece.Margin=new Padding(4,7,4,0);
+            piece.Font=new Font(Font.FontFamily,11f);
+            piece.Anchor=AnchorStyles.Left|AnchorStyles.Right;
+            piece.Margin=new Padding(2,0,4,0);
             tips.SetToolTip(piece,"编辑时写入选中格的内容");
             Button(editCell,"编辑选中格",delegate { Safe(delegate { session.Edit((int)row.Value-1,(int)col.Value-1,piece.SelectedIndex); });FocusBoard(); },
                 "把选中格改为左侧所选内容（编辑时 Enter 或双击同样生效）",Tone.Warm);
+            editCell.Font=new Font(Font.FontFamily,11f,FontStyle.Bold);
+            editCell.Margin=new Padding(2,0,0,0);
             editTools.Controls.Add(toggleEdit,0,0);editTools.Controls.Add(piece,1,0);
-            editTools.Controls.Add(editCell,2,0);sidebar.Controls.Add(editTools,0,6);
+            editTools.Controls.Add(editCell,2,0);
+            sidebar.Controls.Add(editTools,0,9);
+
             board.KeyDown+=delegate(object sender,KeyEventArgs e) {
                 if(e.KeyData==Keys.Enter) (editCell.Enabled?editCell:move).PerformClick();
                 else if(e.KeyData==(Keys.Control|Keys.Z)) undo.PerformClick();
@@ -1540,13 +1625,13 @@ namespace Othello.Basic {
                 e.SuppressKeyPress=true;
             };
             board.Activated+=delegate { (editCell.Enabled?editCell:move).PerformClick(); };
-            log.Multiline=true;log.ReadOnly=true;log.ScrollBars=ScrollBars.Vertical;log.Dock=DockStyle.Fill;
-            log.Font=new Font("Consolas",8.5f);log.BackColor=Tint;log.ForeColor=Muted;log.BorderStyle=BorderStyle.None;
-            var logFrame=new Panel { Dock=DockStyle.Fill,Padding=new Padding(1),Margin=new Padding(0,0,0,3),BackColor=CardEdge };
-            logFrame.Controls.Add(log);
-            sidebar.Controls.Add(logTitle,0,7);sidebar.Controls.Add(logFrame,0,8);
+
+            sidebar.Controls.Add(new Hairline(true),0,10);
+
             Button(finish,"结束上位机",delegate { Shutdown(); },"断开会话并让 Main.vi 退出循环",Tone.Danger);
-            sidebar.Controls.Add(finish,0,9);
+            finish.Font=new Font(Font.FontFamily,12f,FontStyle.Bold);
+            finish.Margin=new Padding(0,1,0,0);
+            sidebar.Controls.Add(finish,0,11);
             UpdateBoardHint();
             return sidebar;
         }
@@ -1603,7 +1688,7 @@ namespace Othello.Basic {
             bool useLevel=gameMode.SelectedIndex==EgaroucidModeIndex;
             bool showLimit=useLevel||gameMode.SelectedIndex==2;
             limit.Visible=limitLabel.Visible=showLimit;
-            modeFields.ColumnStyles[0].Width=showLimit?50:71;
+            modeFields.ColumnStyles[0].Width=showLimit?48:69;
             modeFields.ColumnStyles[1].Width=showLimit?21:0;
             limitLabel.Text=useLevel?"AI 等级":gameMode.SelectedIndex==2?"每方 (s)":"时长 (s)";
             if(useLevel==selectingAiLevel) return;
@@ -2010,16 +2095,16 @@ namespace Othello.Basic {
                 "玩家（"+(white?"白":"黑")+"） "+odds.Percent(white?odds.White:odds.Black)+
                 "   AI（"+(white?"黑":"白")+"） "+odds.Percent(white?odds.Black:odds.White)+"   平局 "+odds.Percent(odds.Draw);
         }
-        void RenderAiSummary(BoardState state,bool aiMode) {
+        void RenderAiSummary(BoardState state,bool aiMode,bool timed) {
             bool showRates=aiMode && liveOdds.Checked;
             bool showMeter=showRates && session.Synchronized && state.Status==0 &&
                 SamePosition(oddsPosition,state) && odds!=null;
-            int meterHeight=showRates?13:0;
-            int height=aiMode?77+meterHeight:49;
+            int meterHeight=showRates?10:0;
+            int height=aiMode?86+meterHeight:timed?62:56;
             if(scoreRow.Height!=height) {
                 scoreRow.Height=height;
-                aiOutlookRow.Height=aiMode?21:0;
-                aiRatesRow.Height=aiMode?36+meterHeight:0;
+                aiOutlookRow.Height=aiMode?20:0;
+                aiRatesRow.Height=aiMode?34+meterHeight:0;
                 aiOutlook.Visible=aiRates.Visible=aiMode;
                 oddsMeterRow.Height=meterHeight;
             }
@@ -2153,7 +2238,7 @@ namespace Othello.Basic {
             bool aiFailed=synced&&egaroucidTurn&&SamePosition(failedAiPosition,state);
             retryAi.Enabled=active&&aiFailed&&!session.Waiting;
             retryAi.Visible=retryAi.Enabled;
-            int retryWidth=retryAi.Enabled?86:0;
+            int retryWidth=retryAi.Enabled?92:0;
             if(retryAiColumn.Width!=retryWidth) retryAiColumn.Width=retryWidth;
             string message=ChallengeDemoActive?ChallengeDemoStatus():session.Message;
             if(egaroucidTurn) {
@@ -2182,7 +2267,6 @@ namespace Othello.Basic {
                 state.Standby||(match!=null&&match.Phase==GamePhase.Paused)?Color.FromArgb(180,83,9):Ink;
             blackCount.Text=state==null?"黑棋  —":"黑棋  "+state.Black+" 枚";
             whiteCount.Text=state==null?"白棋  —":"白棋  "+state.White+" 枚";
-            logTitle.Text=state==null?"通信日志":"通信日志  ·  棋盘版本 "+state.Revision;
             string stage=match!=null&&match.Stage!=0 ? " · 第 "+match.Stage+"/4 关 ×"+(match.Stage/2m).ToString("0.#") : "";
             string scoreLabel=stage.Length!=0 ? "本关" : "本局";
             string modeTitle=match==null?"":GameArchive.ModeName(match.Mode);
@@ -2191,7 +2275,7 @@ namespace Othello.Basic {
             else if(match!=null&&match.Mode==GameMode.Challenge)
                 modeTitle=(match.ActiveMode==GameMode.Casual?"闯关结算":state.ComputerOpponent?"闯关（人机）":"闯关")+playerSide;
             bool timed=match!=null&&match.Mode==GameMode.Timed;
-            int clockHeight=timed?24:0;
+            int clockHeight=timed?26:0;
             if(clockRow.Height!=clockHeight) clockRow.Height=clockHeight;
             string timeText=!timed?"":match.HasDualClocks?
                 "黑棋 "+ClockText(match.BlackRemainingMs.Value)+"    白棋 "+ClockText(match.WhiteRemainingMs.Value):
@@ -2204,8 +2288,7 @@ namespace Othello.Basic {
                 stage+(timed||aiMode?" · ":Environment.NewLine)+scoreLabel+" "+match.Score.ToString("0.#")+" 分  总分 "+match.TotalScore.ToString("0.#")+" 分"+
                 (match.Mode==GameMode.Challenge?"  连败 "+match.Losses+" 局":"")+
                 (match.Edited?"  已编辑":"");
-            RenderAiSummary(state,aiMode);
-            string text=session.LogText;if(log.Text!=text) { log.Text=text;log.SelectionStart=log.TextLength;log.ScrollToCaret(); }
+            RenderAiSummary(state,aiMode,timed);
         }
         protected override void Dispose(bool disposing) {
             if(disposing && !IsDisposed) {

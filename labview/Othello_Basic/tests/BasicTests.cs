@@ -181,6 +181,10 @@ class BasicTests {
             panel.Size=panel.MinimumSize;
             var undo=FindControl<Button>(panel,b=>b.Text=="悔棋");
             var members=FindControl<TextBox>(panel,input=>input.Name=="projectMembers");
+            Check(FindControl<TextBoxBase>(panel,t=>t.Multiline)==null,
+                "communication log panel is removed from the sidebar");
+            Check(move.Font.Size>=13f && undo.Font.Size>=12f && finish.Font.Size>=11.5f,
+                "sidebar primary action buttons use enlarged typography");
             Check(members!=null && !members.ReadOnly && members.Text=="" && members.Width>=160 &&
                 members.Height>=26 && members.Font.Size>=14 && members.Font.Bold &&
                 FindControl<Label>(panel,l=>l.Text=="智能黑白棋对弈系统")!=null,
@@ -530,8 +534,8 @@ class BasicTests {
             WaitForPanel(()=>serial.Last.StartsWith("@AI,7,3,"),"real EN returns a versioned white move after the level-60 search times out",12000);
             Check(FindControl<Label>(panel,l=>l.Text.Contains("等待确认"))!=null && !move.Enabled,
                 "a chosen AI move waits for the device to confirm before the player can move");
-            Check(FindControl<TextBox>(panel,t=>t.Multiline&&t.ReadOnly).Text.Contains("本手改用限时搜索"),
-                "the timed retry is automatic and recorded in the communication log");
+            Check(panel.SessionLog.Contains("本手改用限时搜索"),
+                "the timed retry is automatic and recorded in the session log");
             string[] command=Protocol.Fields(serial.Last);
             uint before=model.State.Revision;
             model.EngineMove((int)Protocol.Number(command[3]),(int)Protocol.Number(command[4]));
@@ -635,8 +639,7 @@ class BasicTests {
                     WaitForPanel(()=>board.Board.Turn==1 && board.Board.White==3 && board.Board.Black==3 && move.Enabled,
                         "actual Egaroucid engine responds with one confirmed white move",12000);
                 } catch(Exception error) {
-                    var log=FindControl<TextBox>(panel,t=>t.Multiline&&t.ReadOnly);
-                    throw new InvalidOperationException("Egaroucid opening diagnostic:"+Environment.NewLine+log.Text,error);
+                    throw new InvalidOperationException("Egaroucid opening diagnostic:"+Environment.NewLine+panel.SessionLog,error);
                 }
                 Check(board.Board.Cells[18]=='2'||board.Board.Cells[20]=='2'||board.Board.Cells[34]=='2',
                     "opening answer uses a valid white coordinate in host orientation");
@@ -1099,27 +1102,27 @@ class BasicTests {
             var move=FindControl<Button>(panel,b=>b.Text=="确认落子");
             var refresh=FindControl<Button>(panel,b=>b.Text=="刷新棋盘");
             var resume=FindControl<Button>(panel,b=>b.Text=="继续");
-            var log=FindControl<TextBoxBase>(panel,t=>t.Multiline);
+            Check(FindControl<TextBoxBase>(panel,t=>t.Multiline)==null,"communication log box is absent from the timed sidebar");
             Check(clock.Height>0,"clock is allotted space in the sidebar");
-            Check(pause!=null && move!=null && refresh!=null && log!=null,"timed play actions and log are present");
-            int clockChanges=0,scoreChanges=0,enabledChanges=0,logChanges=0;
+            Check(pause!=null && move!=null && refresh!=null,"timed play actions are present");
+            int clockChanges=0,scoreChanges=0,enabledChanges=0;
+            string initialLog=panel.SessionLog;
             clock.TextChanged+=delegate { clockChanges++; };
             scoring.TextChanged+=delegate { scoreChanges++; };
             pause.EnabledChanged+=delegate { enabledChanges++; };
             move.EnabledChanged+=delegate { enabledChanges++; };
             refresh.EnabledChanged+=delegate { enabledChanges++; };
-            log.TextChanged+=delegate { logChanges++; };
             WaitForPanel(()=>serial.Last.StartsWith("@SYNC6,2,"),"the first automatic timed poll was sent");
             Check(pause.Enabled && move.Enabled && refresh.Enabled && enabledChanges==0,
                 "background timed polling does not disable the player controls while the reply is pending");
             serial.Inject(Protocol.Frame("@GAME6,2"+fields+"178100"+scores+"178100,180000"));
             WaitForPanel(()=>board.Board.Match.BlackRemainingMs==178100,"panel processes a second sample in the same displayed second");
-            Check(clockChanges==0 && scoreChanges==0 && enabledChanges==0 && logChanges==0,
-                "the same displayed second leaves timer, score, controls and log unchanged");
+            Check(clockChanges==0 && scoreChanges==0 && enabledChanges==0 && panel.SessionLog==initialLog,
+                "the same displayed second leaves timer, score, controls and session log unchanged");
             WaitForPanel(()=>serial.Last.StartsWith("@SYNC6,3,"),"the next automatic timed poll was sent");
             serial.Inject(Protocol.Frame("@GAME6,3"+fields+"177900"+scores+"177900,180000"));
             WaitForPanel(()=>clock.Text=="黑棋 02:58    白棋 03:00","new second reaches the clock asynchronously");
-            Check(clockChanges==1 && scoreChanges==0 && enabledChanges==0 && logChanges==0,
+            Check(clockChanges==1 && scoreChanges==0 && enabledChanges==0 && panel.SessionLog==initialLog,
                 "only the active clock text updates across a second boundary");
             WaitForPanel(()=>serial.Last.StartsWith("@SYNC6,4,"),"a poll is pending when the player clicks pause");
             pause.PerformClick();
@@ -1128,7 +1131,7 @@ class BasicTests {
             WaitForPanel(()=>resume.Enabled && board.Board.Match.Phase==GamePhase.Paused,"confirmed pause replaces the running state");
             serial.Inject(Protocol.Frame("@GAME6,4"+fields+"177900"+scores+"177900,180000"));
             WaitForUi(100);
-            Check(resume.Enabled && board.Board.Match.Phase==GamePhase.Paused && !log.Text.Contains("忽略不属于当前请求"),
+            Check(resume.Enabled && board.Board.Match.Phase==GamePhase.Paused && !panel.SessionLog.Contains("忽略不属于当前请求"),
                 "a superseded automatic reply is silently dropped after the player command succeeds");
             resume.PerformClick();
             string running=",4,1,0,2,2,"+InitialBoard()+",2,0,2,0,0,";
@@ -1160,7 +1163,7 @@ class BasicTests {
             WaitForPanel(()=>clock.Text==HostSession.DualClocksRequired && !move.Enabled && !restart.Enabled,
                 "a one-clock reply is incompatible even if the mode field says timed");
             Check(apply.Enabled && FindControl<Label>(panel,l=>l.Text.StartsWith("旧固件共用计时"))==null &&
-                !log.Text.Contains("已切换 · 计时模式"),"legacy reply explains the upgrade without presenting a shared clock");
+                !panel.SessionLog.Contains("已切换 · 计时模式"),"legacy reply explains the upgrade without presenting a shared clock");
         }
         } finally {
             if(Directory.Exists(archiveFolder)) {
