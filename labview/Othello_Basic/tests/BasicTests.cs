@@ -205,7 +205,10 @@ class BasicTests {
                 keypad.Controls.Count==16 && keypad.GetControlFromPosition(3,3).Name=="keyGuideS16",
                 "the 4 by 4 hardware guide is separate and accessible before connecting");
             Check(keypad.GetControlFromPosition(2,2).AccessibleName=="S11 确认落子" &&
-                keypad.GetControlFromPosition(1,2).AccessibleName=="S10 向上 ↑",
+                keypad.GetControlFromPosition(2,1).AccessibleName=="S7 向上 ↑" &&
+                keypad.GetControlFromPosition(1,2).AccessibleName=="S10 向左 ←" &&
+                keypad.GetControlFromPosition(3,2).AccessibleName=="S12 向右 →" &&
+                keypad.GetControlFromPosition(2,3).AccessibleName=="S15 向下 ↓",
                 "the numbered keycaps show the mapped hardware actions");
             guideBack.PerformClick();
             Check(panel.BackColor==System.Drawing.Color.FromArgb(238,242,247) &&

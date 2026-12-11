@@ -6,7 +6,7 @@ namespace Othello.Basic {
         readonly UiButton navGuide=new UiButton { Name="navButtonGuide" };
         Control guidePage, guideReturn;
 
-        // Keycap order. The STM32 converts physical scan positions before handling these key numbers.
+        // Keycap order and cursor directions as observed on the demonstration board.
         static readonly string[,] KeypadGuide={
             { "AI 对弈", "需连接上位机并配置 Egaroucid" },
             { "悔棋", "撤销最近的落子或编辑" },
@@ -14,15 +14,15 @@ namespace Othello.Basic {
             { "开局 / 待机", "欢迎动画与棋盘切换" },
             { "未分配", "当前固件没有绑定功能" },
             { "开始 / 下一关", "结算后开下一局或进下一关" },
-            { "向右 →", "光标右移一格" },
+            { "向上 ↑", "光标上移一格" },
             { "暂停 / 继续", "暂停时双方时钟冻结" },
             { "计时模式", "黑白双方分别计时" },
-            { "向上 ↑", "光标上移一格" },
+            { "向左 ←", "光标左移一格" },
             { "确认落子", "编辑时循环切换空、黑、白" },
-            { "向下 ↓", "光标下移一格" },
+            { "向右 →", "光标右移一格" },
             { "开启 / 退出编辑", "修改选中格的棋子" },
             { "重开本局", "按当前模式重新开局" },
-            { "向左 ←", "光标左移一格" },
+            { "向下 ↓", "光标下移一格" },
             { "闯关模式", "STM32 对手自动应手" }
         };
 
