@@ -248,8 +248,9 @@ static unsigned practice_move(const OtGame *game, unsigned stage)
     }
     if (count == 0u) return 64u;
     if (playable != 0u) count = playable;
-    /* Rank from White's weakest move toward its strongest as the stages progress. */
-    return choices[((count - 1u) * (stage - 1u) + 3u) / 6u].square;
+    /* Stage 1 picks the weakest move; stage 2 picks the 1/3 quantile. */
+    if (stage <= 1u) return choices[0].square;
+    return choices[((count - 1u) + 1u) / 3u].square;
 }
 
 static unsigned best_scored_move(const OtGame *game)
@@ -270,6 +271,34 @@ static unsigned best_scored_move(const OtGame *game)
     return best;
 }
 
+enum { SEARCH_BOUND = 2000, SEARCH_NODES = 256 };
+
+static int search_position(const OtGame *game, unsigned plies, int alpha, int beta,
+    unsigned *nodes_left, unsigned *best_move)
+{
+    OtGame candidate;
+    unsigned square;
+    int white = game->turn == OT_WHITE;
+    int best = white ? -SEARCH_BOUND : SEARCH_BOUND;
+    --*nodes_left;
+    if (plies == 0u || game->status == OT_OVER) return position_value(game);
+
+    for (square = 0u; square < 64u && *nodes_left != 0u; ++square) {
+        int score;
+        candidate = *game;
+        if (!ot_move(&candidate, (uint8_t)(square / 8u), (uint8_t)(square % 8u))) continue;
+        score = search_position(&candidate, plies - 1u, alpha, beta, nodes_left, NULL);
+        if (white ? score > best : score < best) {
+            best = score;
+            if (best_move != NULL) *best_move = square;
+        }
+        if (white && best > alpha) alpha = best;
+        if (!white && best < beta) beta = best;
+        if (alpha >= beta) break;
+    }
+    return best;
+}
+
 static uint8_t play_computer_move(OtMatch *m)
 {
     unsigned best;
@@ -283,9 +312,20 @@ static uint8_t play_computer_move(OtMatch *m)
         for (square = 0u; square < 64u; ++square)
             if (position.board[square] != OT_EMPTY) position.board[square] = (uint8_t)(3u - position.board[square]);
     }
-    best = m->stage > 0u && m->stage < OT_CHALLENGE_STAGES
-        ? practice_move(&position, m->stage)
-        : best_scored_move(&position);
+    if (m->stage == 1u || m->stage == 2u) {
+        best = practice_move(&position, m->stage);
+    } else if (m->stage == 3u) {
+        best = best_scored_move(&position);
+    } else {
+        unsigned depth, nodes_left = SEARCH_NODES;
+        best = best_scored_move(&position);
+        /* Keep the last completed search if the next depth exhausts the budget. */
+        for (depth = 2u; depth <= 3u && best < 64u && nodes_left != 0u; ++depth) {
+            unsigned move = best;
+            (void)search_position(&position, depth, -SEARCH_BOUND, SEARCH_BOUND, &nodes_left, &move);
+            if (nodes_left != 0u) best = move;
+        }
+    }
     if (best < 64u) return apply_move(m, (uint8_t)(best / 8u), (uint8_t)(best % 8u));
 
     m->game.revision = next_revision(m->game.revision);
