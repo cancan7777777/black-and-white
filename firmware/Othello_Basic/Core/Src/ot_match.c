@@ -1,4 +1,5 @@
 #include "ot_match.h"
+#include <limits.h>
 #include <string.h>
 
 static uint32_t next_revision(uint32_t revision)
@@ -178,28 +179,6 @@ static uint8_t apply_move(OtMatch *m, uint8_t row, uint8_t col)
     return 1u;
 }
 
-static int corner(uint8_t row, uint8_t col)
-{
-    return (row == 0u || row == 7u) && (col == 0u || col == 7u);
-}
-
-static unsigned greedy_move(const OtGame *game)
-{
-    OtGame candidate;
-    unsigned square, best = 64u, best_white = 0u;
-    for (square = 0u; square < 64u; ++square) {
-        uint8_t row = (uint8_t)(square / 8u), col = (uint8_t)(square % 8u);
-        candidate = *game;
-        if (!ot_move(&candidate, row, col)) continue;
-        if (corner(row, col)) return square;
-        if (candidate.white > best_white) {
-            best = square;
-            best_white = candidate.white;
-        }
-    }
-    return best;
-}
-
 /* Scores are from White's perspective. A terminal result outweighs positional terms. */
 static int position_value(const OtGame *game)
 {
@@ -269,8 +248,27 @@ static unsigned practice_move(const OtGame *game, unsigned stage)
     }
     if (count == 0u) return 64u;
     if (playable != 0u) count = playable;
-    /* Rank from White's weakest move toward its strongest as the stages progress. */
-    return choices[((count - 1u) * (stage - 1u) + 3u) / 6u].square;
+    /* Stage 1 picks the weakest move; stage 2 picks the 1/3 quantile. */
+    if (stage <= 1u) return choices[0].square;
+    return choices[((count - 1u) + 1u) / 3u].square;
+}
+
+static unsigned best_scored_move(const OtGame *game)
+{
+    OtGame candidate;
+    unsigned square, best = 64u;
+    int best_score = INT_MIN;
+    for (square = 0u; square < 64u; ++square) {
+        int score;
+        candidate = *game;
+        if (!ot_move(&candidate, (uint8_t)(square / 8u), (uint8_t)(square % 8u))) continue;
+        score = position_value(&candidate);
+        if (score > best_score) {
+            best = square;
+            best_score = score;
+        }
+    }
+    return best;
 }
 
 enum { SEARCH_BOUND = 2000, SEARCH_NODES = 256 };
@@ -314,12 +312,15 @@ static uint8_t play_computer_move(OtMatch *m)
         for (square = 0u; square < 64u; ++square)
             if (position.board[square] != OT_EMPTY) position.board[square] = (uint8_t)(3u - position.board[square]);
     }
-    if (m->stage > 0u && m->stage < OT_CHALLENGE_STAGES) best = practice_move(&position, m->stage);
-    else {
+    if (m->stage == 1u || m->stage == 2u) {
+        best = practice_move(&position, m->stage);
+    } else if (m->stage == 3u) {
+        best = best_scored_move(&position);
+    } else {
         unsigned depth, nodes_left = SEARCH_NODES;
-        best = greedy_move(&position);
+        best = best_scored_move(&position);
         /* Keep the last completed search if the next depth exhausts the budget. */
-        for (depth = 1u; depth < m->stage && best < 64u && nodes_left != 0u; ++depth) {
+        for (depth = 2u; depth <= 3u && best < 64u && nodes_left != 0u; ++depth) {
             unsigned move = best;
             (void)search_position(&position, depth, -SEARCH_BOUND, SEARCH_BOUND, &nodes_left, &move);
             if (nodes_left != 0u) best = move;
