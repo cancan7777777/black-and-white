@@ -114,7 +114,6 @@ int main(void)
     uint32_t now = HAL_GetTick();
     uint8_t key;
 
-    /* Settle the timer before accepting any command at the time limit. */
     AppPlatform_Tick(now);
     AppBasic_Tick(now);
     if (!frame_pending)
@@ -123,7 +122,6 @@ int main(void)
       frame_pending = 0u;
     key = AppPlatform_TakeKey();
     if (key) AppBasic_HandleKey(key);
-    /* SysTick/UART/DMA wake the scheduler; no blocking display or serial writes. */
     __WFI();
   }
   /* USER CODE END 3 */
@@ -168,7 +166,6 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
-/* Single callback ownership: extensions register app observers, not duplicate HAL symbols. */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *uart) { AppPlatform_UartRxIRQ(uart); }
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *uart) { AppPlatform_UartTxIRQ(uart); }
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart) { AppPlatform_UartErrorIRQ(uart); }

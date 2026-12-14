@@ -15,7 +15,6 @@ uint8_t AppPlatform_CanSend(void *context);
 uint8_t AppPlatform_Send(const char *frame, size_t length, void *context);
 void AppPlatform_Render(const AppBasicSnapshot *snapshot, uint8_t cursor, void *context);
 void AppPlatform_GetDiagnostics(AppPlatformDiagnostics *out);
-/* ISR entry points: only queue data/flags; never run rules or blocking TX. */
 void AppPlatform_UartRxIRQ(UART_HandleTypeDef *uart);
 void AppPlatform_UartTxIRQ(UART_HandleTypeDef *uart);
 void AppPlatform_UartErrorIRQ(UART_HandleTypeDef *uart);

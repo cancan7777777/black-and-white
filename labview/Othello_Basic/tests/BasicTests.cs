@@ -840,7 +840,7 @@ class BasicTests {
                     demoWin.Height>=40 && demoOver.Height>=40,
                     "demo buttons remain large and fully visible at the minimum panel size");
 
-                // 1. Auto-play pure-legal 2-stage OVER (21 moves).
+                // 1. Auto-play pure-legal 2-stage OVER (43 moves).
                 demoOver.PerformClick();
                 WaitForPanel(()=>demoOver.Text=="停止演示","OVER demo updates its button into a stop toggle");
                 WaitForPanel(()=>board.Board.Match!=null && board.Board.Match.Phase==GamePhase.Finished &&

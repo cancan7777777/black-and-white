@@ -5,21 +5,19 @@ namespace Othello.Basic {
     public sealed partial class OthelloPanel {
         enum ChallengeDemoKind { None, Win, Over }
 
-        // Verified against firmware ot_match.c (zero edits):
-        // Stage 1: 8 moves -> B=17 W=3 (8.5), Stage 2: 8 moves -> B=19 W=0 (19.0),
-        // Stage 3: 18 moves -> B=39 W=0 (58.5), Stage 4: 30 moves -> B=51 W=12 (102.0) => total exactly 188.0 (WIN).
+        // 针对现行四关算法（最差 / 1/3 / 单步贪心 / 3 层剪枝）验证的纯合法零编辑序列：
+        // 4 关共 69 手：13.5 + 15.0 + 67.5 + 92.0 = 188.0（WIN）。
         static readonly byte[][] WinDemoStages={
-            new byte[]{ 26,13,37,4,24,9,10,30 },
-            new byte[]{ 37,34,18,48,39,52,20,13 },
-            new byte[]{ 19,21,44,5,26,7,41,9,42,23,16,10,58,4,46,24,30,56 },
-            new byte[]{ 44,21,37,34,52,50,53,12,60,18,3,58,56,62,48,10,17,25,32,40,13,23,16,39,0,6,15,14,54,9 }
+            new byte[]{ 44,22,26,50,49,46,56,33,32,58,16,14 },
+            new byte[]{ 26,44,42,13,46,60 },
+            new byte[]{ 44,37,22,20,18,46,30,13,23,17,47,41,12,63,7,54,3,6,1,24,32 },
+            new byte[]{ 44,18,37,10,51,46,25,30,53,31,34,42,24,22,59,50,16,40,61,56,0,63,11,49,21,4,20,47,15,7 }
         };
 
-        // Verified against firmware ot_match.c (zero edits):
-        // Stage 1: 9 moves -> B=7 W=14 (loss 1, 3.5), Stage 2: 12 moves -> B=10 W=17 (loss 2, 13.5) => OVER.
+        // 2 关共 43 手两连败：第 1 关 B=11 W=18，第 2 关 B=27 W=37（OVER）。
         static readonly byte[][] OverDemoStages={
-            new byte[]{ 44,21,14,26,7,22,12,5,3 },
-            new byte[]{ 37,42,49,56,51,33,40,24,48,17,58,61 }
+            new byte[]{ 44,20,12,37,30,4,2,6,26,21,7,5,3 },
+            new byte[]{ 44,42,19,51,37,33,17,59,29,22,61,24,49,47,40,0,9,53,12,3,54,14,20,15,6,2,31,41,57,63 }
         };
 
         readonly UiButton demoWin=new UiButton { Name="demoChallengeWin" };

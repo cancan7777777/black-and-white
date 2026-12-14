@@ -179,7 +179,7 @@ static uint8_t apply_move(OtMatch *m, uint8_t row, uint8_t col)
     return 1u;
 }
 
-/* Scores are from White's perspective. A terminal result outweighs positional terms. */
+/* Scores are from White's perspective. */
 static int position_value(const OtGame *game)
 {
     static const unsigned corners[] = {0u, 7u, 56u, 63u};

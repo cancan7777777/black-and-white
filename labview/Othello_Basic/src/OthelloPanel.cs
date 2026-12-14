@@ -21,11 +21,8 @@ namespace Othello.Basic {
         bool showHints;
         string placeholder;
         int hoverRow=-1,hoverColumn=-1,lastMove=-1;
-        /// <summary>Marks the squares where the side to move may place a disc.</summary>
         public bool ShowHints { get { return showHints; } set { if(showHints!=value) { showHints=value;Invalidate(); } } }
-        /// <summary>Board index (0..63) of the most recently placed disc, or -1 if none.</summary>
         public int LastMove { get { return lastMove; } set { if(lastMove!=value) { lastMove=value;Invalidate(); } } }
-        /// <summary>Text drawn over an empty board, such as a connection prompt.</summary>
         public string Placeholder { get { return placeholder; } set { if(placeholder!=value) { placeholder=value;Invalidate(); } } }
         public BoardView() {
             DoubleBuffered=true;
@@ -393,7 +390,6 @@ namespace Othello.Basic {
                 }
             }
         }
-        /// <summary>Rounded button whose disabled state stays visually quiet instead of WinForms' dark disabled flat text.</summary>
         internal sealed class UiButton : Button {
             Tone tone;
             Color textColor;
@@ -526,7 +522,6 @@ namespace Othello.Basic {
                     ControlPaint.DrawFocusRectangle(g,new Rectangle(2,2,Width-4,Height-5));
             }
         }
-        /// <summary>Rounded toggle button with an indicator dot that turns fully muted when disabled.</summary>
         sealed class ToggleButton : CheckBox {
             bool hovered,pressed;
             public ToggleButton() {
@@ -587,7 +582,6 @@ namespace Othello.Basic {
                     TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);
             }
         }
-        /// <summary>Right-aligned header connection badge with a translucent pill and status dot.</summary>
         sealed class StatusBadge : Label {
             public StatusBadge() {
                 SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
@@ -616,7 +610,6 @@ namespace Othello.Basic {
                     TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);
             }
         }
-        /// <summary>Sidebar status bar with a colored left accent stripe.</summary>
         sealed class StatusBanner : Label {
             bool warning;
             public StatusBanner() {
@@ -676,7 +669,6 @@ namespace Othello.Basic {
         sealed class AiSearchProgress {
             internal volatile bool Retrying;
         }
-        /// <summary>Disc count card with a piece icon; the side to move gets a highlighted border and accent bar.</summary>
         sealed class CountLabel : Label {
             readonly bool black;
             bool active;
@@ -1001,7 +993,6 @@ namespace Othello.Basic {
                     g.FillRectangle(grad,rect);
                 using(Brush accentBar=new SolidBrush(Color.FromArgb(224,159,62)))
                     g.FillRectangle(accentBar,0,rect.Height-2,rect.Width,2);
-                // Subtle two-disc Othello emblem in the left padding area.
                 float cy=rect.Height/2f-1f;
                 using(Brush bFill=new SolidBrush(Color.FromArgb(16,22,32)))
                 using(Pen bRim=new Pen(Color.FromArgb(224,168,84),1.4f))
@@ -1934,7 +1925,7 @@ namespace Othello.Basic {
             UnhookWindowsHookEx(keyHook);
             keyHook=IntPtr.Zero;
         }
-        // Intercepts Ctrl+Z, Enter, and board arrows inside GetMessage before LabVIEW's own front-panel shortcuts consume them.
+        // 在 GetMessage 阶段拦截 Ctrl+Z、Enter 和方向键，避免被 LabVIEW 前面板快捷键吞掉。
         IntPtr OnGetMessageHook(int code,IntPtr wParam,IntPtr lParam) {
             if(code==0 && wParam.ToInt32()==PM_REMOVE && active && currentPage==matchPage && !IsDisposed && IsHandleCreated && Visible) {
                 var msg=(NativeMsg)Marshal.PtrToStructure(lParam,typeof(NativeMsg));

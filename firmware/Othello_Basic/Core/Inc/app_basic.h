@@ -8,7 +8,7 @@
 
 typedef struct {
     uint32_t api_version;
-    OtGame game; /* Value copy: never a writable pointer to the authoritative game. */
+    OtGame game;
     uint8_t cursor_row, cursor_col, standby, winner;
     OtResult result;
 } AppBasicSnapshot;

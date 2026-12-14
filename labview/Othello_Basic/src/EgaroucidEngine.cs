@@ -70,7 +70,7 @@ namespace Othello.Basic {
                     var redirectedInput=process.StandardInput;
                     bool reservesFirstLine=redirectedInput.Encoding.GetPreamble().Length!=0;
                     using(var input=new StreamWriter(redirectedInput.BaseStream,new UTF8Encoding(false))) {
-                        // Consume the .NET Framework stream preamble only when its encoding has one.
+                        // 跳过 .NET Framework 标准输入流可能附带的编码前导字节。
                         if(reservesFirstLine) input.WriteLine();
                         input.WriteLine("setboard "+position+(board.Turn==1?" B":" W"));
                         input.WriteLine("go");

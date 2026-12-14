@@ -77,7 +77,7 @@ namespace Othello.Basic {
             if(transport==null) throw new InvalidOperationException("请先连接");
             if(Waiting || (kind==RequestKind.Poll && pending!=0))
                 throw new InvalidOperationException("正在等待下位机确认，请勿重复发送");
-            // A read-only poll can be superseded. Its reply must not replace the player's confirmed action.
+            // 只读轮询可被后续请求取代，回包不覆盖已确认的落子。
             if(pending!=0) discardedSequence=pending;
             uint seq=nextSequence++; if(nextSequence==0) nextSequence=1;
             if(seq==discardedSequence) discardedSequence=0;
@@ -199,7 +199,7 @@ namespace Othello.Basic {
                     if(state.Sequence!=0 && state.Sequence!=pending) { Report("忽略不属于当前请求的 STATE"); return; }
                     bool requestedRefresh=state.Sequence!=0 && pendingKind!=RequestKind.Command;
                     bool recovered=requestedRefresh && pendingKind==RequestKind.Recovery;
-                    // A reset clears the negotiated format before the STM32 broadcasts standby or the S4 opening.
+                    // 复位后清除已协商协议版本，等待板端广播待机或 S4 开局。
                     bool resetBroadcast=state.Sequence==0 && state.Match==null &&
                         ((state.Revision==2 && state.Status==1 && state.Black==0 && state.White==0) ||
                          (state.Revision==3 && state.Status==0 && state.Turn==1 && state.Black==2 && state.White==2));

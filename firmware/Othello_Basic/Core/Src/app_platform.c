@@ -199,7 +199,7 @@ void AppPlatform_Render(const AppBasicSnapshot *snapshot, uint8_t cursor, void *
         marquee_visible = 0u;
         marquee_column = 0u;
     }
-    led_dirty = 1u; /* Coalesce changes; never modify an active DMA buffer. */
+    led_dirty = 1u; /* Coalesce updates while DMA is active. */
 }
 
 static uint8_t marquee_pixel(unsigned row, unsigned col)
