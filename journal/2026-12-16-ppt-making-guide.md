@@ -12,3 +12,8 @@
 2. 编写 `ppt制作.md`（约 95 行，精简无冗余），覆盖基础方案、核心流程、5 份必读文档、已有实拍/截图清单、7 类 Codex 可自生成配图说明及制作约束。
 3. 执行路径存在性校验脚本，文档内引用的全部 22 个路径均存在（`ALL_OK count=22`）。
 4. 同步 `ppt制作.md` 至 `build/worktrees/defense-deck-polish`，准备提交并推送至 `origin/task/12-defense-three-presenter`。
+
+### 2026-12-16 · 原文补录课程 PPT 与 A3 海报制作要求
+
+1. 按用户提供的原文，将课程答辩 PPT 要求（第 1 条、第 2.1 条 8 大板块）、A3 项目海报要求（第 2.2 条 6 项内容及版式要求）及答辩时长要求（第 5 条：5 分钟 PPT + 2 分钟视频 + 3–5 分钟问答）原字不差写入 `ppt制作.md` 第一节，并顺延后续章节编号。
+2. 同步至 `build/worktrees/defense-deck-polish/ppt制作.md`，提交并推送至 `origin/task/12-defense-three-presenter`。
